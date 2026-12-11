@@ -1,0 +1,469 @@
+/** SteamVault 共享类型定义（与主进程返回结构保持一致） */
+
+export type View = 'library' | 'kernel' | 'config' | 'toolbox' | 'logs'
+
+export interface LogLine {
+  ts: number
+  level: string
+  msg: string
+  extra?: string
+}
+
+export interface KernelFile {
+  name: string
+  role: string
+  exists: boolean
+  size: number
+  mtime: number
+  path?: string
+}
+
+export interface SteamCmdDepot {
+  id: string
+  name: string
+  size: number
+  maxSize: number
+  gid: string
+  public: boolean
+}
+
+export interface SteamCmdInfo {
+  appId: string
+  name: string
+  type: string
+  oslist: string
+  depots: SteamCmdDepot[]
+  totalSize: number
+}
+
+export interface DataDirInfo {
+  current: string
+  default: string
+  appData: string
+  userData: string
+}
+
+export interface MigrationResult {
+  from: string
+  to: string
+  copied: number
+  skipped: string[]
+  bytes: number
+  needRestart: boolean
+}
+
+export interface DlcItem {
+  appId: string
+  name: string
+  nameZh: string
+  type: string
+  depots: number
+  size: number
+}
+
+export interface DlcListResult {
+  appId: string
+  name: string
+  nameZh: string
+  dlcs: DlcItem[]
+}
+
+export interface DlcInstallResult {
+  appId: string
+  total: number
+  done: Array<{ appId: string; name: string; nameZh: string; keys: number; manifests: number }>
+  failed: Array<{ appId: string; error: string }>
+}
+
+export interface UpdateState {
+  version?: string
+  checking?: boolean
+  available?: boolean
+  downloading?: boolean
+  downloaded?: boolean
+  percent?: number
+  transferred?: number
+  total?: number
+  error?: string
+  message?: string
+  dev?: boolean
+}
+
+export interface ProbeResult {
+  ok: boolean
+  ms?: number
+  ip?: string
+  error?: string
+}
+
+export interface OpenPathResult {
+  path: string
+  via: 'openPath' | 'explorer.exe' | 'picker' | 'showItemInFolder' | string
+  elevated: boolean
+}
+
+export interface StorageUsage {
+  root: string
+  total: number
+  target: number
+  cacheDirs: string[]
+  items: Array<{ name: string; size: number; dir: boolean }>
+}
+
+export interface StorageCleanupResult {
+  before: number
+  after: number
+  freed: number
+  removed: Array<{ name: string; size: number }>
+}
+
+export interface SearchHit {
+  appId: string
+  name: string
+  kind: 'appid' | 'alias' | 'local' | 'name'
+  alias: string
+}
+
+export interface SearchStatus {
+  indexCount: number
+  indexTime: string
+  aliasCount: number
+  indexPath: string
+  aliasPath: string
+}
+
+export interface KeyDbStatus {
+  loaded: boolean
+  count: number
+  cachePath: string
+  cacheTime: string
+  age: number
+  url: string
+}
+
+export interface GreenLumaStatus {
+  steamPath: string
+  dir: string
+  exists: boolean
+  installed: boolean
+  total: number
+  ids: string[]
+  ours: string[]
+  backupCount: number
+}
+
+export interface Settings {  steamPath: string
+  coverMirror: string
+  luaTemplates: string[]
+  zipTemplates: string[]
+  hostsAccelIp: string
+  manifestProvider: string
+  autoMeta: boolean
+  extraLaunchArgs: string
+  confirmDelete: boolean
+  firstRun: boolean
+}
+
+export interface EnvInfo {
+  steamPath: string
+  steamExe: string
+  exists: boolean
+  running: boolean
+  files: KernelFile[]
+  installed: boolean
+  installedCount: number
+  total: number
+  version: string
+  luaDir: string
+  luaDirExists: boolean
+  luaCount: number
+  tomlPath: string
+  tomlExists: boolean
+  settings: Settings
+  elevated: boolean
+  dataDir: string
+  appVersion: string
+  electron: string
+  node: string
+  chrome: string
+}
+
+export interface Depot {
+  id: string
+  key: string
+  manifestGid: string
+  mode: number
+  manifestSize?: number
+}
+
+export interface Token {
+  appId: string
+  token: string
+}
+
+export interface Ticket {
+  appId: string
+  appTicket: string
+  eTicket: string
+}
+
+export interface StatEntry {
+  appId: string
+  steamId: string
+}
+
+export interface Entry {
+  appId: string
+  name: string
+  depots: Depot[]
+  tokens: Token[]
+  tickets: Ticket[]
+  stats: StatEntry[]
+  source?: string
+  note?: string
+}
+
+export interface ParsedLua {
+  appId: string
+  mainAppIds: string[]
+  depots: Depot[]
+  tokens: Token[]
+  tickets: Ticket[]
+  stats: StatEntry[]
+  fileName: string
+  bytes: number
+  counts: { all: number; key: number; manifest: number; token: number; ticket: number }
+}
+
+export interface LibItem {
+  appId: string
+  name: string
+  installed: boolean
+  fileName: string
+  filePath: string
+  sizeBytes: number
+  updatedAt: number
+  createdAt: number
+  depotCount: number
+  keyCount: number
+  manifestCount: number
+  tokenCount: number
+  hasTicket: boolean
+  extraAppIds: string[]
+  entry: Entry
+  note: string
+  tags: string[]
+  source: string
+  type: string
+  cover: string
+  /** 是否为 DLC 条目 */
+  isDlc?: boolean
+  /** 所属主游戏 AppID */
+  parentAppId?: string
+}
+
+export interface TomlConfig {
+  logLevel: string
+  manifestProvider: string
+  timeoutResolve: number
+  timeoutConnect: number
+  timeoutSend: number
+  timeoutRecv: number
+  statsEnabled: boolean
+  luaPaths: string[]
+  injectEnabled: boolean
+  injectX64: string
+  injectX86: string
+  remoteTemplate: string
+  cloudEnabled: boolean
+  cloudLibrary: string
+  rawText: string
+  exists?: boolean
+  path?: string
+  steamPath?: string
+  fallback?: boolean
+}
+
+export interface BackupInfo {
+  path: string
+  fileName: string
+  size: number
+  humanSize: string
+  mtime: number
+}
+
+export interface ImportResult {
+  file: string
+  appId?: string
+  ok: boolean
+  error?: string
+  depots?: number
+}
+
+export interface SaveResult {
+  item: LibItem
+  filePath: string
+  text: string
+  warnings: string[]
+}
+
+export interface PreviewResult {
+  text: string
+  check: { errors: string[]; warnings: string[] }
+}
+
+export interface ManifestResult {
+  ok: boolean
+  gid: string
+  provider: string
+  providerLabel: string
+  url: string
+  status: number
+  code: string
+  elapsed: number
+  raw: string
+}
+
+export interface SteamVaultApi {
+  env: {
+    detect(): Promise<EnvInfo>
+    setSteamPath(p: string): Promise<EnvInfo>
+    pickSteamDir(): Promise<EnvInfo | null>
+  }
+  library: {
+    list(): Promise<{ items: LibItem[]; steamPath: string }>
+    sync(): Promise<{ items: LibItem[]; warnings: string[]; steamPath: string }>
+    save(entry: Entry, fileName?: string): Promise<SaveResult>
+    remove(appId: string, forget?: boolean): Promise<{ removed: string[] }>
+    update(appId: string, patch: Partial<LibItem>): Promise<LibItem>
+    importFiles(paths: string[]): Promise<{ results: ImportResult[] }>
+    importText(text: string, fileName: string): Promise<{ appId: string; item: LibItem; filePath: string }>
+    pickAndImport(): Promise<{ results: ImportResult[] }>
+  }
+  lua: {
+    parseText(text: string, fileName?: string): Promise<{ parsed: ParsedLua; entry: Entry }>
+    preview(entry: Entry): Promise<PreviewResult>
+  }
+  config: {
+    read(): Promise<TomlConfig>
+    write(config: TomlConfig): Promise<{ path: string; text: string }>
+  }
+  kernel: {
+    installZip(): Promise<any>
+    installPath(zipPath: string): Promise<any>
+    installRelease(): Promise<any>
+    uninstall(): Promise<any>
+  }
+  steam: {
+    launch(onlineFix?: boolean): Promise<any>
+    restart(onlineFix?: boolean): Promise<any>
+    kill(): Promise<any>
+  }
+  meta: {
+    app(appId: string): Promise<{ data: any; cached: boolean }>
+    batch(appIds: string[]): Promise<Record<string, any>>
+    fillLocal(): Promise<{ filled: number; total: number }>
+  }
+  online: {
+    manifestCode(gid: string, provider?: string, depotId?: string): Promise<ManifestResult>
+    fetchLua(appId: string): Promise<{
+      text: string
+      url: string
+      parsed: ParsedLua
+      provider?: string
+      synthesized?: boolean
+      keys?: number
+      note?: string
+    }>
+    installZip(appId: string): Promise<{
+      appId: string
+      ok: boolean
+      source: string
+      depots: number
+      keys: number
+      mergedKeys: number
+      manifests: number
+      luaBytes: number
+      filePath: string
+    }>
+  }
+  steamcmd: {
+    info(appId: string): Promise<SteamCmdInfo>
+    ping(): Promise<{ ok: boolean; ms: number; status: number }>
+  }
+  paths: {
+    dataDir(): Promise<DataDirInfo>
+    pick(): Promise<{ canceled: boolean; path: string }>
+    migrate(target: string): Promise<MigrationResult>
+  }
+  app: {
+    relaunch(): Promise<{ ok: boolean }>
+  }
+  dlc: {
+    list(appId: string): Promise<DlcListResult>
+    install(appId: string, ids?: string[]): Promise<DlcInstallResult>
+  }
+  storage: {
+    usage(): Promise<StorageUsage>
+    cleanup(opts?: { keepBackups?: number; keepLogs?: number }): Promise<StorageCleanupResult>
+  }
+  keydb: {
+    status(): Promise<KeyDbStatus>
+    refresh(): Promise<{ count: number; from: string }>
+  }
+  search: {
+    apps(term: string, limit?: number): Promise<SearchHit[]>
+    setAlias(appId: string, name: string): Promise<{ appId: string; name: string; total: number }>
+    removeAlias(appId: string): Promise<{ appId: string; removed: boolean }>
+    status(): Promise<SearchStatus>
+    refreshIndex(): Promise<SearchStatus>
+  }
+  manifest: {
+    record(appId: string): Promise<number>
+    list(appId?: string): Promise<Record<string, string[]> | string[]>
+    cleanup(appId: string): Promise<{ removed: number; files: string[] }>
+  }
+  greenluma: {
+    status(): Promise<GreenLumaStatus>
+    add(ids?: string[], appId?: string): Promise<{ added: string[]; skipped: string[]; total: number }>
+    clear(): Promise<{ removed: number }>
+    restore(): Promise<{ restored: number }>
+  }
+  update: {
+    check(silent?: boolean): Promise<UpdateState>
+    download(): Promise<{ ok: boolean; error?: string }>
+    install(): Promise<{ ok: boolean; error?: string }>
+    state(): Promise<UpdateState>
+    onStatus(cb: (s: UpdateState) => void): () => void
+  }
+  hosts: {
+    status(): Promise<{ enabled: boolean; ip: string; path: string; domains: number; writable: boolean }>
+    enable(ip?: string): Promise<{ enabled: boolean; ip: string; domains: number; probe: ProbeResult }>
+    disable(): Promise<{ enabled: boolean }>
+    probe(ip?: string): Promise<ProbeResult>
+  }
+  backup: {
+    create(): Promise<{ path: string; fileName: string; count: number; humanSize: string }>
+    list(): Promise<BackupInfo[]>
+    restore(zipPath: string): Promise<{ count: number; tomlRestored: boolean }>
+    pickRestore(): Promise<{ count: number; tomlRestored: boolean } | null>
+  }
+  settings: {
+    read(): Promise<Settings>
+    patch(patch: Partial<Settings>): Promise<Settings>
+    defaults(): Promise<Settings>
+  }
+  shell: {
+    openPath(target: 'steam' | 'lua' | 'toml' | 'data' | 'backup'): Promise<OpenPathResult>
+    reveal(filePath: string): Promise<boolean>
+    openUrl(url: string): Promise<boolean>
+  }
+  log: {
+    history(): Promise<LogLine[]>
+    onLine(cb: (line: LogLine) => void): () => void
+  }
+  files: {
+    pathFor(file: File): string
+  }
+  isElectron: boolean
+}

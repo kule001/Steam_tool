@@ -1,0 +1,70 @@
+name: Release
+
+# 推 tag 触发：v1.2.3 → 打 tag → 构建 → 自动发布 GitHub Release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要发布的版本号（不带 v），例如 1.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 校验版本号一致
+        shell: pwsh
+        run: |
+          $want = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { '${{ github.event.inputs.version }}' } else { $env:GITHUB_REF_NAME -replace '^v','' }
+          $pkg = Get-Content package.json | ConvertFrom-Json
+          Write-Host "want=$want  package.json=$($pkg.version)"
+          if ($pkg.version -ne $want) {
+            Write-Error "版本号不一致：期望 $want，package.json 是 $($pkg.version)。请先跑 node scripts/bump-version.js 同步。"
+            exit 1
+          }
+          Write-Host "版本号一致 ✓"
+
+      - name: 自检
+        run: npm test
+
+      - name: 构建渲染进程
+        run: npm run build
+
+      - name: 打包并发布到 GitHub Releases
+        shell: pwsh
+        run: |
+          if ($env:GH_UPDATE_TOKEN) {
+            npx electron-builder --win nsis --publish always -c.publish.privateKey=$env:GH_UPDATE_TOKEN
+          } else {
+            npx electron-builder --win nsis --publish always
+          }
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 私有仓库的客户端更新需要只读令牌；公开仓库可留空
+          GH_UPDATE_TOKEN: ${{ secrets.GH_UPDATE_TOKEN }}
+
+      - name: 产物校验
+        shell: pwsh
+        run: |
+          Get-ChildItem release | Select-Object Name, Length | Format-Table -AutoSize
+          if (-not (Test-Path 'release\latest.yml')) { Write-Error '缺少 latest.yml，自动更新会失效'; exit 1 }
+          Write-Host 'latest.yml 已生成 ✓'

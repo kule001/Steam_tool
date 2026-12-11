@@ -1,0 +1,478 @@
+import { useMemo, useState } from 'react'
+import { App as AntApp, Button, Checkbox, Empty, Input, Segmented, Tooltip } from 'antd'
+import {
+  DeleteOutlined,
+  EditOutlined,
+  InboxOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SyncOutlined,
+  UndoOutlined,
+  UploadOutlined,
+} from '@ant-design/icons'
+import { useAppStore } from '../store/appStore'
+import { api, isElectron } from '../lib/bridge'
+import { coverUrl, formatBytes, hueOf, relativeTime } from '../lib/format'
+import type { LibItem } from '../types'
+
+function GameCard({
+  item,
+  mirror,
+  selected,
+  onOpen,
+  onRemove,
+  onRestore,
+  onPurge,
+  onToggle,
+}: {
+  item: LibItem
+  mirror: string
+  selected: boolean
+  onOpen: (it: LibItem) => void
+  onRemove: (it: LibItem) => void
+  onRestore: (it: LibItem) => void
+  onPurge: (it: LibItem) => void
+  onToggle: (id: string) => void
+}) {
+  const [failed, setFailed] = useState(false)
+  const url = coverUrl(item.appId, mirror)
+  const hue = hueOf(item.appId)
+  const title = item.name || `AppID ${item.appId}`
+
+  return (
+    <div
+      className={'sv-card' + (item.installed ? '' : ' off')}
+      onClick={() => onOpen(item)}
+      style={selected ? { borderColor: 'rgba(92,179,255,.7)', boxShadow: '0 0 0 1px rgba(92,179,255,.35)' } : undefined}
+    >
+      <div
+        className="sv-cover"
+        style={{ background: `linear-gradient(140deg, hsl(${hue} 42% 24%), hsl(${(hue + 36) % 360} 38% 13%))` }}
+      >
+        {url && !failed ? (
+          <img
+            src={url}
+            alt={title}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <div className="sv-cover-ph">{item.appId}</div>
+        )}
+        <div className="sv-cover-shade" />
+        <div className="sv-badges">
+          {item.isDlc ? <span className="sv-badge">DLC</span> : null}
+          {item.manifestCount > 0 ? (
+            <span className="sv-badge ok">清单 {item.manifestCount}</span>
+          ) : (
+            <span className="sv-badge warn">未绑清单</span>
+          )}
+          <span className="sv-badge">{item.keyCount > 0 ? `密钥 ${item.keyCount}` : '无密钥'}</span>
+          {!item.installed && <span className="sv-badge off">已移除</span>}
+        </div>
+      </div>
+
+      <div className="sv-card-body">
+        <div className="sv-card-title" title={title}>
+          {title}
+        </div>
+        <div className="sv-card-meta">
+          <span>{item.appId}</span>
+          <span>·</span>
+          <span>{item.depotCount} depot</span>
+          {item.installed ? (
+            <>
+              <span>·</span>
+              <span>{formatBytes(item.sizeBytes)}</span>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="sv-card-actions" onClick={(e) => e.stopPropagation()}>
+        <Tooltip title="选择">
+          <div
+            className="sv-icon-btn"
+            onClick={() => onToggle(item.appId)}
+            style={selected ? { background: 'rgba(92,179,255,.34)', color: '#fff' } : undefined}
+          >
+            ✓
+          </div>
+        </Tooltip>
+        <Tooltip title="详情">
+          <div className="sv-icon-btn" onClick={() => onOpen(item)}>
+            <EditOutlined />
+          </div>
+        </Tooltip>
+        {item.installed ? (
+          <Tooltip title="删除 lua">
+            <div className="sv-icon-btn danger" onClick={() => onRemove(item)}>
+              <DeleteOutlined />
+            </div>
+          </Tooltip>
+        ) : (
+          <>
+            <Tooltip title="重新写入">
+              <div className="sv-icon-btn" onClick={() => onRestore(item)}>
+                <UndoOutlined />
+              </div>
+            </Tooltip>
+            <Tooltip title="彻底删除（连同库记录）">
+              <div className="sv-icon-btn danger" onClick={() => onPurge(item)}>
+                <DeleteOutlined />
+              </div>
+            </Tooltip>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function LibraryPage() {
+  const { message, modal } = AntApp.useApp()
+  const items = useAppStore((s) => s.items)
+  const env = useAppStore((s) => s.env)
+  const settings = useAppStore((s) => s.settings)
+  const busy = useAppStore((s) => s.busy)
+  const keyword = useAppStore((s) => s.keyword)
+  const filter = useAppStore((s) => s.filter)
+  const selected = useAppStore((s) => s.selected)
+  const setKeyword = useAppStore((s) => s.setKeyword)
+  const setFilter = useAppStore((s) => s.setFilter)
+  const toggleSelect = useAppStore((s) => s.toggleSelect)
+  const setSelected = useAppStore((s) => s.setSelected)
+  const loadItems = useAppStore((s) => s.loadItems)
+  const sync = useAppStore((s) => s.sync)
+  const openAdd = useAppStore((s) => s.openAdd)
+  const openDetail = useAppStore((s) => s.openDetail)
+  const [dragging, setDragging] = useState(false)
+
+  const mirror = settings?.coverMirror || env?.settings.coverMirror || ''
+  const installedCount = items.filter((i) => i.installed).length
+  const manifestCount = items.filter((i) => i.manifestCount > 0).length
+
+  const list = useMemo(() => {
+    const kw = keyword.trim().toLowerCase()
+    return items.filter((it) => {
+      if (filter === 'installed' && !it.installed) return false
+      if (filter === 'removed' && it.installed) return false
+      if (!kw) return true
+      return (
+        it.appId.includes(kw) ||
+        (it.name || '').toLowerCase().includes(kw) ||
+        (it.note || '').toLowerCase().includes(kw)
+      )
+    })
+  }, [items, keyword, filter])
+
+  const doSync = async () => {
+    try {
+      const warnings = await sync()
+      if (warnings.length) message.warning(warnings.slice(0, 3).join('；'))
+      else message.success('已同步 config/lua 目录')
+    } catch (e: any) {
+      message.error(e?.message || '同步失败')
+    }
+  }
+
+  const doImport = async () => {
+    try {
+      const r = await api.library.pickAndImport()
+      if (!r || !r.results.length) return
+      const ok = r.results.filter((x) => x.ok).length
+      const bad = r.results.filter((x) => !x.ok)
+      await loadItems()
+      await useAppStore.getState().refreshEnv()
+      if (ok) message.success(`成功导入 ${ok} 个入库脚本`)
+      if (bad.length) message.warning(`${bad.length} 个失败：${bad.slice(0, 2).map((x) => `${x.file} ${x.error || ''}`).join('；')}`)
+    } catch (e: any) {
+      message.error(e?.message || '导入失败')
+    }
+  }
+
+  const removeItem = (item: LibItem) => {
+    let purge = false
+    modal.confirm({
+      title: `从库中移除「${item.name || 'AppID ' + item.appId}」？`,
+      content: (
+        <div>
+          <div>将删除 {item.fileName || item.appId + '.lua'}。</div>
+          <Checkbox
+            style={{ marginTop: 8 }}
+            onChange={(e) => {
+              purge = e.target.checked
+            }}
+          >
+            同时从库记录中彻底删除（条目不再出现在列表里）
+          </Checkbox>
+        </div>
+      ),
+      okText: '移除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await api.library.remove(item.appId, purge)
+          await loadItems()
+          await useAppStore.getState().refreshEnv()
+          message.success(purge ? '已彻底删除' : '已移除，Steam 会自动热重载')
+        } catch (e: any) {
+          message.error(e?.message || '删除失败')
+        }
+      },
+    })
+  }
+
+  /** 彻底删除某条（连同库记录一起清掉） */
+  const purgeItem = (item: LibItem) => {
+    modal.confirm({
+      title: `彻底删除「${item.name || 'AppID ' + item.appId}」？`,
+      content: '会删除 lua 文件与库记录，该条目将不再出现在列表中。',
+      okText: '彻底删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await api.library.remove(item.appId, true)
+          await loadItems()
+          await useAppStore.getState().refreshEnv()
+          message.success('已彻底删除')
+        } catch (e: any) {
+          message.error(e?.message || '删除失败')
+        }
+      },
+    })
+  }
+
+  /** 清理所有「已移除」条目的库记录 */
+  const purgeRemoved = () => {
+    const removed = items.filter((i) => !i.installed)
+    if (!removed.length) {
+      message.info('没有已移除的条目')
+      return
+    }
+    modal.confirm({
+      title: `清理 ${removed.length} 个已移除条目的库记录？`,
+      content: '这些条目的 lua 文件已经不在了，这里只是把列表里的残留记录清掉。',
+      okText: '全部清理',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        for (const it of removed) {
+          try {
+            await api.library.remove(it.appId, true)
+          } catch (_) {}
+        }
+        await loadItems()
+        await useAppStore.getState().refreshEnv()
+        message.success(`已清理 ${removed.length} 条记录`)
+      },
+    })
+  }
+
+  const restoreItem = async (item: LibItem) => {
+    try {
+      await api.library.save(item.entry)
+      await loadItems()
+      await useAppStore.getState().refreshEnv()
+      message.success('已重新写入 lua')
+    } catch (e: any) {
+      message.error(e?.message || '写入失败')
+    }
+  }
+
+  const batchRemove = () => {
+    if (!selected.length) return
+    let purge = false
+    modal.confirm({
+      title: `批量移除 ${selected.length} 个条目？`,
+      content: (
+        <div>
+          <div>只删除对应的 lua 文件，索引记录保留（可在卡片上「重新写入」恢复）。</div>
+          <Checkbox
+            style={{ marginTop: 8 }}
+            onChange={(e) => {
+              purge = e.target.checked
+            }}
+          >
+            同时彻底删除库记录（条目不再出现在列表里）
+          </Checkbox>
+        </div>
+      ),
+      okText: '全部删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        for (const id of selected) {
+          try {
+            await api.library.remove(id, purge)
+          } catch (_) {}
+        }
+        setSelected([])
+        await loadItems()
+        await useAppStore.getState().refreshEnv()
+        message.success(purge ? '已批量彻底删除' : '已批量移除')
+      },
+    })
+  }
+
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault()
+    setDragging(false)
+    if (!isElectron) {
+      message.warning('浏览器预览模式不支持拖拽，请在桌面端使用')
+      return
+    }
+    const files = Array.from(e.dataTransfer.files || [])
+    const paths = files.map((f) => api.files.pathFor(f)).filter(Boolean)
+    if (!paths.length) {
+      message.warning('未能读取文件路径，请改用「导入」按钮')
+      return
+    }
+    try {
+      const r = await api.library.importFiles(paths)
+      const ok = r.results.filter((x) => x.ok).length
+      await loadItems()
+      await useAppStore.getState().refreshEnv()
+      message.success(`导入完成：成功 ${ok} / ${r.results.length}`)
+    } catch (err: any) {
+      message.error(err?.message || '导入失败')
+    }
+  }
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false)
+      }}
+      onDrop={onDrop}
+    >
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">
+            游戏库
+            <span className="sv-badge" style={{ fontSize: 11 }}>
+              {installedCount} / {items.length}
+            </span>
+          </h1>
+          <div className="page-sub">
+            <span>{env?.luaDir || '未定位 Steam 目录'}</span>
+            <span>·</span>
+            <span>已绑定清单 {manifestCount} 个</span>
+            <span>·</span>
+            <span>内核 {env?.installed ? env.version || '已安装' : '未安装'}</span>
+          </div>
+        </div>
+        <div className="page-actions">
+          <Button icon={<UploadOutlined />} onClick={doImport}>
+            导入文件
+          </Button>
+          <Button icon={<SyncOutlined />} loading={busy} onClick={doSync}>
+            同步
+          </Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => openAdd()}>
+            入库
+          </Button>
+        </div>
+      </div>
+
+      <div className="sv-toolbar">
+        <div className="grow">
+          <Input
+            allowClear
+            placeholder="搜索游戏名 / AppID / 备注"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            prefix={<span style={{ color: 'var(--muted)' }}>⌕</span>}
+          />
+        </div>
+        <Segmented
+          value={filter}
+          onChange={(v) => setFilter(v as any)}
+          options={[
+            { label: `全部 ${items.length}`, value: 'all' },
+            { label: `已入库 ${installedCount}`, value: 'installed' },
+            { label: `已移除 ${items.length - installedCount}`, value: 'removed' },
+          ]}
+        />
+        <Tooltip title="重新扫描 config/lua">
+          <Button icon={<ReloadOutlined />} onClick={doSync} />
+        </Tooltip>
+        {items.length - installedCount > 0 && (
+          <Tooltip title="把已移除条目的库记录一并清掉，列表里就不再显示">
+            <Button icon={<DeleteOutlined />} onClick={purgeRemoved}>
+              清理已移除（{items.length - installedCount}）
+            </Button>
+          </Tooltip>
+        )}
+      </div>
+
+      {selected.length > 0 && (
+        <div
+          className="sv-panel"
+          style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '9px 14px', marginBottom: 14 }}
+        >
+          <span style={{ fontSize: 12.5 }}>已选择 {selected.length} 项</span>
+          <Button size="small" type="text" onClick={() => setSelected([])}>
+            取消选择
+          </Button>
+          <div style={{ flex: 1 }} />
+          <Button size="small" danger icon={<DeleteOutlined />} onClick={batchRemove}>
+            批量移除
+          </Button>
+        </div>
+      )}
+
+      {list.length === 0 ? (
+        <div className="sv-empty">
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              items.length === 0
+                ? '库里还没有任何条目，点右上角「入库」或直接拖入 .lua / .zip 文件'
+                : '没有匹配的条目'
+            }
+          />
+        </div>
+      ) : (
+        <div className="sv-grid">
+          {list.map((item) => (
+            <GameCard
+              key={item.appId}
+              item={item}
+              mirror={mirror}
+              selected={selected.includes(item.appId)}
+              onOpen={(it) => openDetail(it.appId)}
+              onRemove={removeItem}
+              onRestore={restoreItem}
+              onPurge={purgeItem}
+              onToggle={toggleSelect}
+            />
+          ))}
+        </div>
+      )}
+
+      {dragging && (
+        <div className="sv-drop">
+          <div className="sv-drop-inner">
+            <InboxOutlined style={{ fontSize: 42, color: '#5cb3ff' }} />
+            <div style={{ marginTop: 12, fontSize: 15, fontWeight: 600 }}>松手即可导入</div>
+            <div style={{ marginTop: 6, color: '#8ea0b3', fontSize: 12 }}>
+              支持 .lua / .st / .zip（压缩包会自动解出所有入库脚本）
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="sv-hint" style={{ marginTop: 18 }}>
+        提示：条目来自 {env?.luaDir || '<Steam>/config/lua'}，删除只影响本地 Lua 文件；Steam 运行中修改会自动热重载。
+      </div>
+    </div>
+  )
+}

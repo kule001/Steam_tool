@@ -1,0 +1,22 @@
+node_modules/
+dist/
+release/
+out*/
+app-out*/
+portable/
+release-build/
+release*/
+rel*/
+_stale-portable-build/
+app-tmp/
+.tmp/
+# 打包成品与安装包
+app/
+*.zip
+*.exe
+*.7z
+# 运行时生成
+诊断报告.txt
+*.log
+scripts/*-result.txt
+.DS_Store

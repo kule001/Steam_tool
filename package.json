@@ -1,0 +1,14 @@
+{
+  "name": "steamvault",
+  "productName": "SteamVault",
+  "version": "1.2.1",
+  "private": true,
+  "description": "SteamVault 入库管家 - 基于 OpenSteamTool 的 Steam 库管理工具",
+  "main": "electron/main.js",
+  "author": "Kou",
+  "license": "MIT",
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "electron-updater": "^6.8.11"
+  }
+}

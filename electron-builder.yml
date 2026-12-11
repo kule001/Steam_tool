@@ -1,0 +1,40 @@
+appId: com.kou.steamvault
+productName: SteamVault
+copyright: Copyright © 2026 Kou
+directories:
+  output: release
+  buildResources: build
+# 直接复用已安装的 electron 发行版，避免打包时再次联网下载 115MB
+electronDist: node_modules/electron/dist
+files:
+  - dist/**/*
+  - electron/**/*
+  - package.json
+  # 运行时依赖由 electron-builder 按 package.json 的 dependencies 自动收集：
+  #   adm-zip（主进程解压备份）+ electron-updater（自动更新，含其传递依赖）
+  # 前端依赖（antd / react / zustand …）已在 devDependencies，由 vite 打进 dist/assets
+asar: true
+
+# ---------------- 自动更新 ----------------
+publish:
+  provider: github
+  owner: kule001
+  repo: Steam_tool
+  releaseType: release
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: SteamVault-${version}-Setup.${ext}
+  # 未签名 exe：不校验更新包签名，否则自更新会被自己的包拒掉
+  verifyUpdateCodeSignature: false
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: SteamVault
+  deleteAppDataOnUninstall: false

@@ -10,15 +10,9 @@ files:
   - dist/**/*
   - electron/**/*
   - package.json
-  # 渲染进程依赖已由 vite 打进 dist/assets，运行时只需 adm-zip（主进程解压用）
-  - '!node_modules/**/*'
-  - node_modules/adm-zip/**/*
-  # 自动更新（electron-updater）运行时依赖
-  - node_modules/electron-updater/**/*
-  - node_modules/builder-util-runtime/**/*
-  - node_modules/js-yaml/**/*
-  - node_modules/lazy-val/**/*
-  - node_modules/semver/**/*
+  # 运行时依赖由 electron-builder 按 package.json 的 dependencies 自动收集：
+  #   adm-zip（主进程解压备份）+ electron-updater（自动更新，含其传递依赖）
+  # 前端依赖（antd / react / zustand …）已在 devDependencies，由 vite 打进 dist/assets
 asar: true
 
 # ---------------- 自动更新 ----------------

@@ -1,3 +1,0 @@
-shell.openPath(D:\steam\steam.exe) → OK
-steam.exe 进程：已运行
-命令行：CommandLine "D:\steam\steam.exe"

@@ -1,3 +1,0 @@
-shell.openPath(bat) → OK
-steam.exe 进程：未运行
-命令行：

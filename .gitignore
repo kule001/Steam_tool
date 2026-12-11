@@ -18,4 +18,5 @@ app/
 # 运行时生成
 诊断报告.txt
 *.log
+scripts/*-result.txt
 .DS_Store

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SteamVault · 入库管家</title>
+    <style>
+      .sv-file-warn {
+        display: none;
+        font-family: 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+        color: #e6edf5;
+        background: #0a0e13;
+        min-height: 100vh;
+        padding: 2vh 2vw;
+        box-sizing: border-box;
+        line-height: 1.8;
+      }
+      .sv-file-warn h1 { font-size: 20px; margin: 0 0 12px; }
+      .sv-file-warn p { font-size: 14px; margin: 6px 0; color: #93a4b7; }
+      .sv-file-warn code {
+        background: #131b25;
+        border: 1px solid #1e2a36;
+        border-radius: 6px;
+        padding: 2px 7px;
+        font-family: Consolas, monospace;
+        color: #5cb3ff;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // 直接双击 index.html（file://）时，浏览器会因 CORS 拒绝加载 ES module，
+      // 页面会白屏且没有任何提示，这里补一段说明。
+      if (location.protocol === 'file:') {
+        document.addEventListener('DOMContentLoaded', function () {
+          var tip = document.createElement('div');
+          tip.className = 'sv-file-warn';
+          tip.style.display = 'block';
+          tip.innerHTML =
+            '<h1>不要直接双击打开这个文件</h1>' +
+            '<p>这是打包后的界面文件，浏览器从 <code>file://</code> 加载 ES module 会被 CORS 拦截，所以白屏。</p>' +
+            '<p>方式一（推荐）：用桌面版，双击项目里的 <code>启动.bat</code>。</p>' +
+            '<p>方式二：双击 <code>网页版.bat</code>，或执行 <code>node scripts/serve.js</code>，然后访问 ' +
+            '<code>http://127.0.0.1:8123/</code>（网页模式只有模拟数据，不能真正读写 Steam 目录）。</p>';
+          document.body.appendChild(tip);
+        });
+      }
+    </script>
+  </body>
+</html>

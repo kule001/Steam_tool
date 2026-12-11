@@ -1,0 +1,501 @@
+'use strict'
+/**
+ * Steam 环境探测 + OpenSteamTool 内核安装/卸载/启动
+ */
+const fs = require('node:fs')
+const path = require('node:path')
+const { execFileSync, spawn } = require('node:child_process')
+const { log, stamp, isInside } = require('./util')
+const { download } = require('./net')
+
+const KERNEL_FILES = [
+  { name: 'OpenSteamTool.dll', role: '核心 DLL（Hook 引擎）', required: true },
+  { name: 'dwmapi.dll', role: '代理 DLL · 默认注入入口', required: true },
+  { name: 'xinput1_4.dll', role: '代理 DLL · 备用注入入口', required: true },
+]
+
+const RELEASE_API = 'https://api.github.com/repos/OpenSteam001/OpenSteamTool/releases/latest'
+
+function normalizePath(p) {
+  if (!p) return ''
+  let v = String(p).trim().replace(/^"|"$/g, '')
+  v = v.replace(/\//g, path.sep)
+  try {
+    v = path.normalize(v)
+  } catch (_) {}
+  return v
+}
+
+function regQuery(key, value) {
+  try {
+    const out = execFileSync('reg', ['query', key, '/v', value], {
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true,
+    })
+    const re = new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s+REG_SZ\\s+(.+)')
+    const m = out.match(re)
+    return m ? m[1].trim() : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+function isSteamDir(dir) {
+  try {
+    return !!dir && fs.existsSync(path.join(dir, 'steam.exe'))
+  } catch (_) {
+    return false
+  }
+}
+
+function detectSteamPath(override) {
+  const candidates = []
+  if (override) candidates.push(normalizePath(override))
+
+  const reg = regQuery('HKCU\\Software\\Valve\\Steam', 'SteamPath')
+  if (reg) candidates.push(normalizePath(reg))
+
+  const regExe = regQuery('HKCU\\Software\\Valve\\Steam', 'SteamExe')
+  if (regExe) candidates.push(normalizePath(path.dirname(regExe)))
+
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)'
+  const pf = process.env['ProgramFiles'] || 'C:\\Program Files'
+  candidates.push(
+    path.join(pf86, 'Steam'),
+    path.join(pf, 'Steam'),
+    'D:\\Steam',
+    'D:\\Program Files (x86)\\Steam',
+    'E:\\Steam'
+  )
+
+  for (const c of candidates) {
+    if (isSteamDir(c)) return path.resolve(c)
+  }
+  return ''
+}
+
+function isSteamRunning() {
+  try {
+    const out = execFileSync('tasklist', ['/nh', '/fi', 'IMAGENAME eq steam.exe'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+    })
+    return /steam\.exe/i.test(out)
+  } catch (_) {
+    return false
+  }
+}
+
+function fileVersion(file) {
+  try {
+    const escaped = file.replace(/'/g, "''")
+    const out = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', `(Get-Item -LiteralPath '${escaped}').VersionInfo.FileVersion`],
+      { encoding: 'utf8', timeout: 6000, windowsHide: true }
+    )
+    const v = String(out || '').trim()
+    return v && v.length < 40 ? v : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+function readKernelVersion(steamPath) {
+  const core = path.join(steamPath, 'OpenSteamTool.dll')
+  if (!fs.existsSync(core)) return ''
+  const fromPe = fileVersion(core)
+  if (fromPe) return fromPe
+  try {
+    const buf = fs.readFileSync(core).subarray(0, 3 * 1024 * 1024)
+    const utf16 = buf.toString('utf16le')
+    const m = utf16.match(/(\d+\.\d+\.\d+\.\d+)/)
+    if (m) return m[1]
+  } catch (_) {}
+  return ''
+}
+
+function kernelStatus(steamPath) {
+  const files = KERNEL_FILES.map((k) => {
+    const full = path.join(steamPath, k.name)
+    let exists = false
+    let size = 0
+    let mtime = 0
+    try {
+      const st = fs.statSync(full)
+      exists = st.isFile()
+      size = st.size
+      mtime = st.mtimeMs
+    } catch (_) {}
+    return { name: k.name, role: k.role, exists, size, mtime, path: full }
+  })
+
+  const installedCount = files.filter((f) => f.exists).length
+  const luaDir = path.join(steamPath, 'config', 'lua')
+  let luaCount = 0
+  try {
+    luaCount = fs.readdirSync(luaDir).filter((f) => /\.(lua|st)$/i.test(f)).length
+  } catch (_) {}
+
+  const tomlPath = path.join(steamPath, 'opensteamtool.toml')
+
+  return {
+    steamPath,
+    steamExe: path.join(steamPath, 'steam.exe'),
+    exists: isSteamDir(steamPath),
+    running: isSteamRunning(),
+    files,
+    installed: installedCount === KERNEL_FILES.length,
+    installedCount,
+    total: KERNEL_FILES.length,
+    version: installedCount ? readKernelVersion(steamPath) : '',
+    luaDir,
+    luaDirExists: fs.existsSync(luaDir),
+    luaCount,
+    tomlPath,
+    tomlExists: fs.existsSync(tomlPath),
+  }
+}
+
+/**
+ * 从 zip 安装内核：只解出三个 DLL，覆盖前先备份旧文件
+ */
+function installKernelFromZip(steamPath, zipPath) {
+  const AdmZip = require('adm-zip')
+  if (!isSteamDir(steamPath)) throw new Error('Steam 目录无效：' + steamPath)
+  if (!fs.existsSync(zipPath)) throw new Error('压缩包不存在：' + zipPath)
+
+  const zip = new AdmZip(zipPath)
+  const entries = zip.getEntries().filter((e) => {
+    if (e.isDirectory) return false
+    const base = path.basename(e.entryName)
+    return KERNEL_FILES.some((k) => k.name.toLowerCase() === base.toLowerCase())
+  })
+  if (!entries.length) throw new Error('压缩包内未找到 OpenSteamTool.dll / dwmapi.dll / xinput1_4.dll')
+
+  const backupDir = path.join(steamPath, 'ost-backup', 'install-' + stamp())
+  const installed = []
+  for (const e of entries) {
+    const base = path.basename(e.entryName)
+    const target = path.join(steamPath, base)
+    if (!isInside(steamPath, target)) throw new Error('非法解压路径：' + base)
+    if (fs.existsSync(target)) {
+      fs.mkdirSync(backupDir, { recursive: true })
+      fs.copyFileSync(target, path.join(backupDir, base))
+    }
+    const data = e.getData()
+    fs.writeFileSync(target, data)
+    installed.push({ name: base, size: data.length })
+    log('info', `写入内核文件 ${base}（${data.length} 字节）`)
+  }
+  return { installed, backupDir: fs.existsSync(backupDir) ? backupDir : '' }
+}
+
+function installKernelFromDir(steamPath, srcDir) {
+  if (!isSteamDir(steamPath)) throw new Error('Steam 目录无效：' + steamPath)
+  if (!fs.existsSync(srcDir)) throw new Error('源目录不存在：' + srcDir)
+  const backupDir = path.join(steamPath, 'ost-backup', 'install-' + stamp())
+  const installed = []
+  for (const k of KERNEL_FILES) {
+    const src = path.join(srcDir, k.name)
+    if (!fs.existsSync(src)) continue
+    const target = path.join(steamPath, k.name)
+    if (fs.existsSync(target)) {
+      fs.mkdirSync(backupDir, { recursive: true })
+      fs.copyFileSync(target, path.join(backupDir, k.name))
+    }
+    fs.copyFileSync(src, target)
+    installed.push({ name: k.name, size: fs.statSync(target).size })
+  }
+  if (!installed.length) throw new Error('源目录中没有找到任何内核 DLL')
+  return { installed, backupDir: fs.existsSync(backupDir) ? backupDir : '' }
+}
+
+/**
+ * 从 GitHub Release 下载最新内核到临时目录后安装
+ */
+async function installKernelFromRelease(steamPath, mirrorBase) {
+  log('info', '查询 OpenSteamTool 最新 Release…')
+  const apiUrl = mirrorBase
+    ? mirrorBase.replace(/\/$/, '') + '/repos/OpenSteam001/OpenSteamTool/releases/latest'
+    : RELEASE_API
+  const { download: dl } = require('./net')
+  const res = await dl(apiUrl, path.join(require('node:os').tmpdir(), 'ost-release.json'))
+  const info = JSON.parse(fs.readFileSync(res.path, 'utf8'))
+  const assets = Array.isArray(info.assets) ? info.assets : []
+  const asset =
+    assets.find((a) => /Release\.zip$/i.test(a.name)) ||
+    assets.find((a) => /\.zip$/i.test(a.name)) ||
+    null
+  if (!asset) throw new Error('该 Release 中没有 zip 资产，请手动下载')
+
+  const tmpZip = path.join(require('node:os').tmpdir(), asset.name)
+  log('info', '下载内核 ' + asset.name + ' …')
+  await download(asset.browser_download_url, tmpZip)
+  const result = installKernelFromZip(steamPath, tmpZip)
+  return Object.assign({ tag: info.tag_name || '', asset: asset.name, zip: tmpZip }, result)
+}
+
+function uninstallKernel(steamPath) {
+  if (!isSteamDir(steamPath)) throw new Error('Steam 目录无效')
+  const backupDir = path.join(steamPath, 'ost-backup', 'uninstall-' + stamp())
+  const moved = []
+  for (const k of KERNEL_FILES) {
+    const f = path.join(steamPath, k.name)
+    if (!fs.existsSync(f)) continue
+    fs.mkdirSync(backupDir, { recursive: true })
+    fs.renameSync(f, path.join(backupDir, k.name))
+    moved.push(k.name)
+  }
+  return { moved, backupDir }
+}
+
+/* --------------------------- 权限与进程 --------------------------- */
+
+let elevatedCache = null
+
+/**
+ * 当前进程是否以管理员身份运行。
+ * 提权状态下 spawn 出去的 steam.exe 会继承高完整性级别，Steam 启动时
+ * 会对安装目录做写探测，直接报「Steam 无法向其安装目录写入数据」。
+ */
+function isElevated() {
+  if (elevatedCache !== null) return elevatedCache
+  try {
+    execFileSync('net', ['session'], { stdio: 'ignore', timeout: 4000, windowsHide: true })
+    elevatedCache = true
+  } catch (_) {
+    elevatedCache = false
+  }
+  return elevatedCache
+}
+
+function processRunning(name) {
+  try {
+    const out = execFileSync('tasklist', ['/fi', `imagename eq ${name}`, '/nh'], {
+      encoding: 'utf8',
+      timeout: 6000,
+      windowsHide: true,
+    })
+    return new RegExp(name.replace(/\./g, '\\.'), 'i').test(out)
+  } catch (_) {
+    return false
+  }
+}
+
+function pause(ms) {
+  try {
+    execFileSync('cmd', ['/c', 'ping', '-n', String(Math.max(2, Math.ceil(ms / 1000) + 1)), '127.0.0.1'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      timeout: ms + 4000,
+    })
+  } catch (_) {}
+}
+
+function waitForExit(names, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (!names.some((n) => processRunning(n))) return true
+    pause(900)
+  }
+  return !names.some((n) => processRunning(n))
+}
+
+function waitForStart(name, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (processRunning(name)) return true
+    pause(900)
+  }
+  return processRunning(name)
+}
+
+/**
+ * 生成降权启动用的临时批处理。
+ *
+ * 为什么用 bat 包装：runas /trustlevel 只接受「一个程序路径」，
+ * 直接跟参数会被 runas 吞掉（实测 `runas /trustlevel:0x20000 "steam.exe" -onlinefix`
+ * 根本不会启动）。写成 bat 之后由 cmd 执行，参数与工作目录都能正确带上。
+ */
+function writeLauncherBat(steamPath, args = [], extra = []) {
+  let dir
+  try {
+    dir = path.join(require('./util').dataDir(), 'tmp')
+  } catch (_) {
+    dir = path.join(require('node:os').tmpdir(), 'SteamVault')
+  }
+  fs.mkdirSync(dir, { recursive: true })
+  const bat = path.join(dir, 'launch-steam.bat')
+  const exe = path.join(steamPath, 'steam.exe')
+  const all = [exe, ...extra, ...args.filter(Boolean)]
+  const line = all.map((a) => (/[\s"]/.test(a) ? '"' + a + '"' : a)).join(' ')
+  const content = ['@echo off', 'cd /d "' + steamPath + '"', line, ''].join('\r\n')
+  fs.writeFileSync(bat, content, 'latin1')
+  return bat
+}
+
+/**
+ * 启动 Steam。
+ *
+ * 关键约束：Steam 客户端**不允许以管理员身份运行**，管理员令牌下它对安装目录的
+ * 写探测会失败，直接抛致命错误「Steam 无法向其安装目录写入数据」。
+ *
+ * 所以按「当前进程是否提权」分两条路：
+ *   · 普通权限 → 直接 spawn steam.exe（最直接）
+ *   · 管理员身份 → 改用「打开文件」的方式发起（ShellExecute 由桌面 shell 执行，
+ *     Steam 因此以普通权限运行）：
+ *       - 不带参数 → 直接打开 steam.exe
+ *       - 带参数   → 打开临时 bat 包装器（cmd 负责 cd + 传参）
+ *     两条都失败时，再退回 runas /trustlevel:0x20000 降权启动。
+ */
+async function launchSteam(steamPath, args = []) {
+  const exe = path.join(steamPath, 'steam.exe')
+  if (!fs.existsSync(exe)) throw new Error('steam.exe 不存在：' + exe)
+
+  // 已有实例时绝不能再拉起第二个：两个实例会同时抢安装目录的锁文件，
+  // 后启动的那个会直接崩在「Steam 无法向其安装目录写入数据」上。
+  if (isSteamRunning()) {
+    log('info', 'Steam 已在运行，跳过重复启动')
+    return { pid: 0, args: [], alreadyRunning: true }
+  }
+
+  const list = args.filter(Boolean)
+
+  // 非管理员：直接启动即可
+  if (!isElevated()) {
+    const child = spawn(exe, list, { cwd: steamPath, detached: true, stdio: 'ignore' })
+    child.unref()
+    log('info', `启动 Steam，参数：${list.join(' ') || '（无）'} · cwd=${steamPath}`)
+    return { pid: child.pid, args: list, deElevated: false }
+  }
+
+  // 管理员身份：优先「打开文件」方式（由桌面 shell 执行 → Steam 为普通权限）
+  // 只在不带参数时用：带参数时 openPath 打开 bat 实测不会真正执行 Steam，
+  // 直接走下面的 runas 兜底更稳。
+  if (!list.length) {
+    try {
+      const { shell } = require('electron')
+      if (shell && typeof shell.openPath === 'function') {
+        const err = await shell.openPath(exe)
+        if (!err) {
+          log('info', '以「打开文件」方式启动 Steam（当前程序为管理员身份，Steam 以普通权限运行）')
+          return { pid: 0, args: list, deElevated: true, via: 'openPath' }
+        }
+        log('warn', '打开方式启动失败：' + err)
+      }
+    } catch (e) {
+      log('warn', '打开方式启动异常：' + e.message)
+    }
+  }
+
+  // 兜底：runas 降到「基本用户」信任级别启动
+  try {
+    const bat = writeLauncherBat(steamPath, list)
+    const child = spawn('runas.exe', ['/trustlevel:0x20000', bat], { detached: true, stdio: 'ignore' })
+    child.unref()
+    log('info', `以普通权限启动 Steam（runas 降权）· 参数：${list.join(' ') || '（无）'}`)
+    return { pid: 0, args: list, deElevated: true, via: 'runas' }
+  } catch (e) {
+    log('warn', '降权启动失败，回退为普通启动：' + e.message)
+  }
+
+  const child = spawn(exe, list, { cwd: steamPath, detached: true, stdio: 'ignore' })
+  child.unref()
+  log('info', `启动 Steam，参数：${list.join(' ') || '（无）'} · cwd=${steamPath}`)
+  return { pid: child.pid, args: list, deElevated: false, via: 'spawn' }
+}
+
+/**
+ * 关闭 Steam：先礼貌 shutdown → 普通结束 → 最后才强杀，并等待进程真正退出。
+ * 直接 taskkill /F 会让 Steam 留下半写入的配置，下次启动容易报写入错误。
+ */
+function killSteam() {
+  const msgs = []
+  if (!processRunning('steam.exe') && !processRunning('steamwebhelper.exe')) {
+    log('info', 'Steam 未在运行，无需结束')
+    return { messages: ['Steam 未在运行'] }
+  }
+
+  const dir = detectSteamPath()
+  const exe = dir ? path.join(dir, 'steam.exe') : ''
+  if (exe && fs.existsSync(exe)) {
+    try {
+      if (isElevated()) {
+        // Steam 是以普通权限运行的，用同样方式发 shutdown，避免权限不一致
+        const bat = writeLauncherBat(dir, [], ['-shutdown'])
+        const child = spawn('runas.exe', ['/trustlevel:0x20000', bat], { detached: true, stdio: 'ignore' })
+        child.unref()
+      } else {
+        const child = spawn(exe, ['-shutdown'], { cwd: dir, detached: true, stdio: 'ignore' })
+        child.unref()
+      }
+      msgs.push('已发送 shutdown 请求')
+      if (waitForExit(['steam.exe', 'steamwebhelper.exe'], 8000)) {
+        log('info', 'Steam 已正常退出')
+        return { messages: msgs }
+      }
+    } catch (_) {}
+  }
+
+  for (const name of ['steam.exe', 'steamwebhelper.exe']) {
+    try {
+      execFileSync('taskkill', ['/IM', name], { encoding: 'utf8', timeout: 8000, windowsHide: true })
+      msgs.push(name + ' 已结束')
+    } catch (_) {}
+  }
+  if (waitForExit(['steam.exe', 'steamwebhelper.exe'], 3000)) {
+    log('info', 'Steam 已退出')
+    return { messages: msgs }
+  }
+
+  for (const name of ['steam.exe', 'steamwebhelper.exe']) {
+    try {
+      execFileSync('taskkill', ['/F', '/IM', name], { encoding: 'utf8', timeout: 8000, windowsHide: true })
+      msgs.push(name + ' 已强制结束')
+    } catch (_) {}
+  }
+  waitForExit(['steam.exe', 'steamwebhelper.exe'], 4000)
+  log('warn', '已强制结束 Steam 进程')
+  return { messages: msgs }
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+async function restartSteam(steamPath, args = []) {
+  killSteam()
+  // 等 steam.exe 与 steamwebhelper 都彻底退出，否则第二个实例会抢安装目录的锁
+  const gone = waitForExit(['steam.exe', 'steamwebhelper.exe'], 8000)
+  if (!gone) log('warn', 'Steam 进程未完全退出，仍继续启动（可能与旧实例冲突）')
+  await sleep(800)
+  const r = await launchSteam(steamPath, args)
+  if (r.alreadyRunning) return Object.assign({ started: true }, r)
+  const started = waitForStart('steam.exe', 12000)
+  // 起来后又立刻消失 → 多半是撞上了旧实例或安装目录被占用
+  const alive = isSteamRunning()
+  log(
+    alive ? 'info' : 'warn',
+    alive ? 'Steam 进程已启动' : 'Steam 启动后立即退出，请检查是否有其它实例占用安装目录'
+  )
+  return Object.assign({ started, alive }, r)
+}
+
+module.exports = {
+  KERNEL_FILES,
+  detectSteamPath,
+  isSteamDir,
+  isSteamRunning,
+  isElevated,
+  kernelStatus,
+  installKernelFromZip,
+  installKernelFromDir,
+  installKernelFromRelease,
+  uninstallKernel,
+  launchSteam,
+  killSteam,
+  restartSteam,
+}

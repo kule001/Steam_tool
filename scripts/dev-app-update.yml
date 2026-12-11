@@ -1,0 +1,5 @@
+# 开发模式下的更新源（electron-updater 在未打包状态会读取这个文件）
+provider: github
+owner: kule001
+repo: Steam_tool
+releaseType: release

@@ -56,7 +56,14 @@ async function preparePatch(patch, stagedDir, downloadOne, log) {
     const dest = path.join(stagedDir, ...f.path.split('/'))
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     say(`下载 ${f.path}（${(f.size / 1048576).toFixed(2)} MB）`)
-    await downloadOne(f.asset, dest, i, fileList.length)
+    // 关键：不能直接往 xxx.asar 写。
+    // Electron 的 fs 层对 .asar 路径有特殊处理（asar 驱动会把它当成 asar 包解析），
+    // 写流一打开就抛 `Invalid package ...app.asar`，导致增量更新每次都失败回退全量。
+    // 所以先写 .part，下完再改名——改名不触发 asar 驱动的解析。
+    const tmp = dest + '.part'
+    await downloadOne(f.asset, tmp, i, fileList.length)
+    fs.rmSync(dest, { force: true })
+    fs.renameSync(tmp, dest)
   }
 
   // 二进制补丁

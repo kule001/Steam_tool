@@ -200,3 +200,6 @@
 ## 1.15.9 · 2026-12-12
 
 - 验证增量更新链路：本版无功能改动，仅用于确认 1.15.8 → 1.15.9 走 3.8MB 增量而非 103MB 全量
+## 1.15.10 · 2026-12-12
+
+- 修复增量更新必然回退全量的 bug：Electron 的 fs 层拦截对 *.asar 的 openSync，downloadWithProgress 用 createWriteStream 写 app.asar 时直接抛 Invalid package；改为先写 .part 再 rename（updateApply 的 copyFileSync 同样加固）

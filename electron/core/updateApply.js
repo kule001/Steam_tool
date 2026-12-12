@@ -13,6 +13,27 @@ const path = require('node:path')
 const REPLACE_PATTERNS = [/^SteamVault\.exe$/i, /^resources[\/\\]/i]
 
 /**
+ * 复制文件；目标以 .asar 结尾时先写 .part 再改名。
+ *
+ * Electron 的 fs 层对 .asar 路径有特殊处理：往 xxx.asar 写数据时，asar 驱动会把这个路径
+ * 当成「要写入一个 asar 包」来解析，直接抛 `Invalid package ...app.asar`。
+ * 后果是 `copyFileSync(..., dst.asar)` 必定失败——这正是之前下载完 113MB、重启后版本号
+ * 却还停在 1.14.0 的原因（替换那步静默失败，只在日志里留了 warn）。
+ * rename 不经过 asar 驱动解析，所以用 .part 中转。
+ */
+function copyViaTemp(src, dst) {
+  if (!/\.asar$/i.test(dst)) {
+    fs.copyFileSync(src, dst)
+    return
+  }
+  const tmp = dst + '.part'
+  fs.rmSync(tmp, { force: true })
+  fs.copyFileSync(src, tmp)
+  fs.rmSync(dst, { force: true })
+  fs.renameSync(tmp, dst)
+}
+
+/**
  * @param {string} appDir   程序所在目录
  * @param {string} updDir   更新暂存目录（含 pending.json 与 staged/）
  * @param {(msg:string)=>void} log
@@ -54,10 +75,10 @@ function applyPendingUpdate(appDir, updDir, log) {
         if (fs.existsSync(dst)) {
           const bk = path.join(backup, f.rel)
           fs.mkdirSync(path.dirname(bk), { recursive: true })
-          fs.copyFileSync(dst, bk)
+          copyViaTemp(dst, bk)
         }
         fs.mkdirSync(path.dirname(dst), { recursive: true })
-        fs.copyFileSync(f.abs, dst)
+        copyViaTemp(f.abs, dst)
         replaced += 1
       } catch (e) {
         say(`更新替换失败 ${f.rel}：${e.message}`)

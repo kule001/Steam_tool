@@ -143,3 +143,6 @@
 ## 1.9.2 · 2026-12-12
 
 - 修复装内核导致 Steam 闪退：①安装前优先从 ost-backup 恢复用户原有版本（按 DLL 版本号挑最高，GitHub 的 latest 1.4.8 反而比某些用户的 1.5.6 旧，降级会闪退）；②新增 restoreKernelFromBackup
+## 1.9.3 · 2026-12-12
+
+- 修复检查更新失败：改用 api.github.com 查 releases/latest（不再依赖 app-update.yml，dir 打包不生成该文件；electron-updater 走 github.com 也不通）；下载改为打开下载页

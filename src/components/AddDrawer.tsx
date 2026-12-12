@@ -15,6 +15,7 @@ import {
 import { DeleteOutlined, PlusOutlined, SearchOutlined, ThunderboltOutlined, UploadOutlined } from '@ant-design/icons'
 import { useAppStore } from '../store/appStore'
 import { api } from '../lib/bridge'
+import { installApp, reportOutcome } from '../lib/install'
 import type { Depot, Entry, ParsedLua, SearchHit } from '../types'
 
 const { TextArea } = Input
@@ -119,24 +120,9 @@ export default function AddDrawer() {
   const quickInstall = async (appId: string, includeDlc = false) => {
     setAdding(appId)
     try {
-      const r = await api.online.fetchLua(appId)
-      await api.library.importText(r.text, `${appId}.lua`)
-      let dlcMsg = ''
-      if (includeDlc) {
-        try {
-          const d = await api.dlc.install(appId)
-          dlcMsg = `，另入库 ${d.done.length} 个 DLC${d.failed.length ? `（${d.failed.length} 个失败）` : ''}`
-        } catch (e: any) {
-          dlcMsg = `，DLC 入库失败：${e?.message || '未知错误'}`
-        }
-      }
-      message.success(
-        `${appId} 已入库${r.synthesized ? `（本地拼装：${r.note || '含 depot 与密钥'}）` : ''}${dlcMsg}`
-      )
-      await loadItems()
-      await refreshEnv()
-    } catch (e: any) {
-      message.error(`${appId} → ${e?.message || '入库失败'}`)
+      // 共用逻辑：内部已处理 DLC 转主游戏、最小脚本、清单刷新
+      const outcome = await installApp(appId, includeDlc)
+      reportOutcome(outcome, message)
     } finally {
       setAdding('')
     }

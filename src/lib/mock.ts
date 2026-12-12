@@ -102,6 +102,21 @@ const state: { items: LibItem[]; logs: LogLine[] } = {
   ],
 }
 
+// 演示用 DLC：挂在本体游戏下面，展示「DLC 归组」效果
+const dlcDemo: Array<[string, string, string]> = [
+  ['1086941', "Baldur's Gate 3 - Digital Deluxe", '1086940'],
+  ['1086942', "Baldur's Gate 3 - Early Access Pack", '1086940'],
+  ['1086943', "Baldur's Gate 3 - Armor of Resistance", '1086940'],
+  ['2399831', 'ARK: Survival Ascended - Founder Pack', '2399830'],
+  ['2399832', 'ARK: Survival Ascended - Season Pass', '2399830'],
+]
+for (const [appId, name, parentAppId] of dlcDemo) {
+  const item = makeItem(appId, name, 1, 1, 0, state.items.length)
+  item.isDlc = true
+  item.parentAppId = parentAppId
+  state.items.push(item)
+}
+
 const env: EnvInfo = {
   steamPath: 'D:\\Steam',
   steamExe: 'D:\\Steam\\steam.exe',
@@ -179,6 +194,44 @@ export const mockApi: SteamVaultApi = {
     setSteamPath: async () => (await wait(), JSON.parse(JSON.stringify(env))),
     pickSteamDir: async () => (await wait(), JSON.parse(JSON.stringify(env))),
   },
+  genres: {
+    list: async () => (await wait(), [{ id: 'all', name: '全部', count: 0 }]),
+    browse: async (genre = 'all', offset = 0, limit = 40) =>
+      (
+        await wait(),
+        {
+          items: state.items.slice(offset, offset + limit).map((x) => ({ appId: x.appId, name: x.name })),
+          total: state.items.length,
+          offset,
+          limit,
+          hasMore: offset + limit < state.items.length,
+        }
+      ),
+  },
+  browse: {
+    list: async (offset = 0, limit = 40) =>
+      (
+        await wait(),
+        {
+          items: state.items.slice(offset, offset + limit).map((x) => ({ appId: x.appId, name: x.name })),
+          total: state.items.length,
+          offset,
+          limit,
+          hasMore: offset + limit < state.items.length,
+        }
+      ),
+  },
+  popular: {
+    list: async () =>
+      (await wait(), state.items.slice(0, 12).map((x) => ({ appId: x.appId, name: x.name }))),
+  },
+  covers: {
+    ensure: async (appId: string) => (await wait(), { ok: false, appId }),
+    prefetch: async () => (await wait(), { started: 0 }),
+    cacheStats: async () => (await wait(), { count: 0, bytes: 0, dir: '' }),
+    cacheClear: async () => (await wait(), { removed: 0 }),
+    local: async () => (await wait(), { dataUrl: '', path: '' }),
+  },
   library: {
     list: async () => (await wait(), { items: state.items.slice(), steamPath: env.steamPath }),
     sync: async () => (await wait(), { items: state.items.slice(), warnings: [], steamPath: env.steamPath }),
@@ -233,6 +286,13 @@ export const mockApi: SteamVaultApi = {
     write: async (config) => (await wait(), { path: toml.path || '', text: JSON.stringify(config, null, 2) }),
   },
   kernel: {
+    patternStatus: async () => (await wait(), {
+      okAll: true, fixable: 0, patternDir: '', summary: '签名库正常', items: [],
+    }),
+    patternRepair: async () => (await wait(), {
+      okAll: true, results: [], before: { okAll: true, fixable: 0, patternDir: '', items: [], summary: '' },
+      after: { okAll: true, fixable: 0, patternDir: '', items: [], summary: '' },
+    }),
     installZip: async () => (await wait(400), { installed: [], backupDir: '' }),
     installPath: async () => (await wait(400), { installed: [], backupDir: '' }),
     installRelease: async () => (await wait(400), { tag: 'v1.4.8', installed: [], backupDir: '' }),

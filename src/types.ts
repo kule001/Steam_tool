@@ -1,6 +1,6 @@
 /** SteamVault 共享类型定义（与主进程返回结构保持一致） */
 
-export type View = 'library' | 'kernel' | 'config' | 'toolbox' | 'logs'
+export type View = 'library' | 'add' | 'kernel' | 'config' | 'toolbox' | 'logs'
 
 export interface LogLine {
   ts: number
@@ -341,6 +341,43 @@ export interface SteamVaultApi {
     importText(text: string, fileName: string): Promise<{ appId: string; item: LibItem; filePath: string }>
     pickAndImport(): Promise<{ results: ImportResult[] }>
   }
+  genres: {
+    /** 分类列表（动作 / 冒险 / 角色扮演 …） */
+    list(): Promise<Array<{ id: string; name: string; count: number }>>
+    /** 按分类分页浏览 */
+    browse(genre: string, offset?: number, limit?: number): Promise<{
+      items: Array<{ appId: string; name: string }>
+      total: number
+      offset: number
+      limit: number
+      hasMore: boolean
+    }>
+  }
+  browse: {
+    /** 翻页浏览全部游戏（本地名称索引，按名称排序） */
+    list(offset?: number, limit?: number, letter?: string): Promise<{
+      items: Array<{ appId: string; name: string }>
+      total: number
+      offset: number
+      limit: number
+      hasMore: boolean
+      letters?: { offsets: Record<string, number>; total: number }
+    }>
+  }
+  popular: {
+    /** Steam 商店精选（热门推荐），断网时用内置清单兜底 */
+    list(limit?: number): Promise<Array<{ appId: string; name: string }>>
+  }
+  covers: {
+    /** 把封面下载到本地临时缓存（退出软件时清空），成功后用 svcover://<appId> 读 */
+    ensure(appId: string, urls: string[]): Promise<{ ok: boolean; appId: string; cached?: boolean }>
+    /** 批量预取（不阻塞） */
+    prefetch(pairs: Array<{ appId: string; urls: string[] }>): Promise<{ started: number }>
+    cacheStats(): Promise<{ count: number; bytes: number; dir: string }>
+    cacheClear(): Promise<{ removed: number }>
+    /** 本地封面（Steam 客户端缓存），返回 data URL；没有则返回空串 */
+    local(appId: string): Promise<{ dataUrl: string; path: string }>
+  }
   lua: {
     parseText(text: string, fileName?: string): Promise<{ parsed: ParsedLua; entry: Entry }>
     preview(entry: Entry): Promise<PreviewResult>
@@ -350,6 +387,10 @@ export interface SteamVaultApi {
     write(config: TomlConfig): Promise<{ path: string; text: string }>
   }
   kernel: {
+    /** OpenSteamTool 签名（pattern）诊断 */
+    patternStatus(): Promise<PatternStatus>
+    /** 一键修复失效的 rva 偏移（会先备份 TOML） */
+    patternRepair(): Promise<PatternRepairResult>
     installZip(): Promise<any>
     installPath(zipPath: string): Promise<any>
     installRelease(): Promise<any>
@@ -373,6 +414,10 @@ export interface SteamVaultApi {
       parsed: ParsedLua
       provider?: string
       synthesized?: boolean
+      /** 只生成了最小脚本（没有任何清单/密钥，仅完成入库，可能下载不了内容） */
+      minimal?: boolean
+      /** 入的是 DLC：实际写的是主游戏的脚本，DLC 随主游戏自动解锁 */
+      viaDlc?: { dlcAppId: string; dlcName: string; parentAppId: string }
       keys?: number
       note?: string
     }>
@@ -467,4 +512,34 @@ export interface SteamVaultApi {
     pathFor(file: File): string
   }
   isElectron: boolean
+}
+
+export interface PatternItem {
+  key: string
+  label: string
+  status: 'ok' | 'stale' | 'missing' | 'no-dll' | 'no-pattern-dir'
+  message: string
+  total: number
+  matched: number
+  rvaOk: number
+  delta?: number
+  deltaVotes?: number
+  sha?: string
+  tomlPath?: string | null
+  outliers?: string[]
+}
+
+export interface PatternStatus {
+  okAll: boolean
+  fixable: number
+  patternDir: string
+  items: PatternItem[]
+  summary: string
+}
+
+export interface PatternRepairResult {
+  okAll: boolean
+  before: PatternStatus
+  after: PatternStatus
+  results: Array<{ key: string; ok: boolean; changed?: number; message?: string }>
 }

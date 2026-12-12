@@ -7,6 +7,7 @@ import Sidebar from './components/Sidebar'
 import AddDrawer from './components/AddDrawer'
 import EntryDrawer from './components/EntryDrawer'
 import LibraryPage from './pages/LibraryPage'
+import AddPage from './pages/AddPage'
 import KernelPage from './pages/KernelPage'
 import ConfigPage from './pages/ConfigPage'
 import ToolboxPage from './pages/ToolboxPage'
@@ -64,6 +65,7 @@ function Shell() {
             </div>
           ) : null}
           {view === 'library' && <LibraryPage />}
+          {view === 'add' && <AddPage />}
           {view === 'kernel' && <KernelPage />}
           {view === 'config' && <ConfigPage />}
           {view === 'toolbox' && <ToolboxPage />}

@@ -17,6 +17,7 @@ const zlib = require('node:zlib')
 const { dataDir, readJson, writeJson, log } = require('./util')
 const { getText } = require('./net')
 const appinfo = require('./appinfo')
+const popular = require('./popular')
 
 const DATASET_URLS = [
   'https://gcore.jsdelivr.net/gh/Fxrlorn/Steam-Games-DB@main/data/games_minified.json',
@@ -204,9 +205,16 @@ async function search(term, opts = {}) {
   scan(idx, 'name')
   scan(local, 'local')
 
+  // 3.5) 内置精选清单的中文名（断网时也能用中文名搜到热门游戏）
+  for (const c of popular.CURATED) {
+    if (!c.name) continue
+    const s2 = c.name.toLowerCase()
+    if (s2.startsWith(lower) || s2.includes(lower)) push(c.appId, c.name, 'curated')
+  }
+
   // 去重 + 排序（精确 > 别名 > 前缀 > 包含；本地名优先）
   const seen = new Map()
-  const weight = { appid: 0, alias: 1, local: 2, name: 3 }
+  const weight = { appid: 0, alias: 1, curated: 2, local: 3, name: 4 }
   for (const h of hits) {
     const prev = seen.get(h.appId)
     if (!prev) {

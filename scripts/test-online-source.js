@@ -30,7 +30,14 @@ async function invoke(channel, payload = {}) {
 }
 
 const cases = [
-  { appid: '2399830', name: 'ARK: Survival Ascended', expectOk: true, expectHost: 'jsdelivr' },
+  {
+    appid: '2399830',
+    name: 'ARK: Survival Ascended',
+    expectOk: true,
+    // 镜像节点（jsdelivr 各节点 / raw / 国内代理）可用性随网络环境变化，
+    // 这里只要求「命中已知镜像或代理形式」，不锁死某一个节点
+    expectHosts: ['jsdelivr', 'raw.githubusercontent.com', 'gh-proxy', 'gh.llkk.cc', 'maniluahub', 'steamtools.games'],
+  },
   { appid: '413150', name: 'Stardew Valley', expectOk: true },
   { appid: '1086940', name: 'Baldur\u2019s Gate 3', expectOk: true },
   { appid: '999999999', name: '不存在的 AppID（占位脚本）', expectOk: false },
@@ -50,6 +57,11 @@ async function main() {
       }
       if (keyCount === 0) {
         console.log(`❌ ${c.appid} 没有 depot key`)
+        failed += 1
+        continue
+      }
+      if (c.expectHosts && !c.expectHosts.some((h) => String(r.url).includes(h))) {
+        console.log(`❌ ${c.appid} 命中的源不在已知镜像/代理列表里：${r.url}`)
         failed += 1
         continue
       }

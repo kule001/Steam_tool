@@ -50,6 +50,23 @@ process.on('uncaughtException', (e) => bootLog('uncaughtException：' + (e && e.
 
 // 若被当作纯 Node 进程启动（例如终端里设置了 ELECTRON_RUN_AS_NODE=1），提前给出明确提示
 if (!app || typeof app.whenReady !== 'function') {
+  // 先尝试自愈：清掉 ELECTRON_RUN_AS_NODE 重新拉起一个真正的 Electron 实例。
+  // 终端 / IDE / 某些安全软件会残留这个环境变量，导致双击 exe 也被当成 Node 跑（界面不出现）。
+  if (!process.env.SV_RESPAWNED) {
+    try {
+      const { spawn } = require('node:child_process')
+      const env = Object.assign({}, process.env)
+      delete env.ELECTRON_RUN_AS_NODE
+      env.SV_RESPAWNED = '1'
+      // 开发态（electron . 启动）需要带上项目路径；打包态的应用路径是内置的，不能传
+      const isDev = /node_modules[\\/]electron/i.test(process.execPath)
+      const args = isDev ? process.argv.slice(1) : []
+      const child = spawn(process.execPath, args, { env, detached: true, stdio: 'ignore' })
+      child.unref()
+      process.exit(0)
+    } catch (_) {}
+  }
+
   const msg = [
     new Date().toISOString(),
     '[fatal] 当前以 Node 模式运行（ELECTRON_RUN_AS_NODE 被设置），无法创建窗口。',
@@ -216,6 +233,30 @@ app.whenReady().then(() => {
     log('warn', '清理旧数据目录失败：' + e.message)
   }
 
+  // 封面临时缓存：清掉上次异常退出留下的残留（正常退出时会清）
+  try {
+    const coverCache = require('./core/coverCache')
+    const r = coverCache.clear(true)
+    if (r.removed) log('info', `已清理上次的封面临时缓存：${r.removed} 张`)
+  } catch (e) {
+    log('warn', '清理封面临时缓存失败：' + e.message)
+  }
+
+  // 自定义协议：前端用 svcover://<appid> 读本地缓存（比 data URL 省内存，还能用浏览器缓存）
+  try {
+    const { protocol } = require('electron')
+    const coverCache = require('./core/coverCache')
+    protocol.registerFileProtocol('svcover', (request, callback) => {
+      const appId = String(request.url || '').replace(/^svcover:\/\//i, '').replace(/\D/g, '')
+      const p = appId ? coverCache.pathOf(appId) : ''
+      if (p) callback({ path: p })
+      else callback({ error: -6 }) // FILE_NOT_FOUND → 前端 onError 触发下载
+    })
+    log('info', '封面协议已注册：svcover://')
+  } catch (e) {
+    log('warn', '注册封面协议失败：' + e.message)
+  }
+
   // 启动即清理：Chromium 缓存、旧日志、多余备份，避免 C 盘越占越多
   try {
     const storage = require('./core/storage')
@@ -258,6 +299,15 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+// 用户要求：退出软件时清空封面临时缓存
+app.on('before-quit', () => {
+  try {
+    const coverCache = require('./core/coverCache')
+    const r = coverCache.clear(true)
+    if (r.removed) log('info', `退出清理封面临时缓存：${r.removed} 张`)
+  } catch (_) {}
 })
 
 app.on('window-all-closed', () => {

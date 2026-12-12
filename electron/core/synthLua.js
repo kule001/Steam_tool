@@ -55,6 +55,9 @@ async function build(appId, opts = {}) {
     if (key) {
       lines.push(`addappid(${d.id}, 0, "${key}")`)
       withKeys += 1
+    } else if (opts.lenient) {
+      // 宽松模式：没密钥也把 depot 写上（Steam 会尝试拉取，失败也只是这部分拿不到）
+      lines.push(`addappid(${d.id})`)
     }
     if (d.gid) {
       lines.push(`setManifestid(${d.id}, "${d.gid}")`)
@@ -62,13 +65,21 @@ async function build(appId, opts = {}) {
     }
   }
 
-  if (!gids && !withKeys) {
+  if (!gids && !withKeys && !opts.lenient) {
     throw new Error(`steamcmd 没有给出 ${id} 的可用 depot 清单信息，无法拼装`)
+  }
+
+  // 宽松模式也要有「这个 AppID 真实存在」的证据（名字或至少一个 depot），
+  // 否则纯数字瞎填（999999999）也会被当作游戏入库。
+  if (opts.lenient && !gids && !withKeys && !info.name && !(info.depots || []).length) {
+    throw new Error(`steamcmd 里查不到 ${id} 的任何记录，AppID 可能有误`)
   }
 
   const text =
     `-- SteamVault 本地拼装 · AppID ${id}${info.name ? ' · ' + info.name : ''}\n` +
-    `-- depot 与清单来自 api.steamcmd.net；密钥来自${keySource}\n` +
+    `-- depot 与清单来自 api.steamcmd.net；密钥来自${keySource}` +
+    (gids || withKeys ? '' : '\n-- 注意：没有任何清单/密钥，Steam 可能无法下载内容（仅完成入库）') +
+    '\n' +
     lines.join('\n') +
     '\n'
 

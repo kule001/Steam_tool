@@ -9,12 +9,13 @@ import {
   PoweroffOutlined,
   ReloadOutlined,
   SyncOutlined,
+  SafetyCertificateOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { useAppStore } from '../store/appStore'
 import { api } from '../lib/bridge'
 import { formatBytes, formatDateTime } from '../lib/format'
-import type { GreenLumaStatus } from '../types'
+import type { GreenLumaStatus, PatternStatus } from '../types'
 
 type HostsState = { enabled: boolean; ip: string; path: string; domains: number; writable: boolean }
 
@@ -27,6 +28,7 @@ export default function KernelPage() {
   const [pathInput, setPathInput] = useState('')
   const [gl, setGl] = useState<GreenLumaStatus | null>(null)
   const [hostsState, setHostsState] = useState<HostsState | null>(null)
+  const [pattern, setPattern] = useState<PatternStatus | null>(null)
   const hostsOn = !!hostsState?.enabled
 
   const loadAux = async () => {
@@ -34,6 +36,8 @@ export default function KernelPage() {
       const [g, h] = await Promise.all([api.greenluma.status(), api.hosts.status()])
       setGl(g)
       setHostsState(h)
+      // 签名库状态（Steam 更新后 rva 会失效，这里先探一次）
+      try { setPattern(await api.kernel.patternStatus()) } catch (_) {}
     } catch (_) {}
   }
 
@@ -75,6 +79,25 @@ export default function KernelPage() {
       await loadAux()
     } catch (e: any) {
       message.error(e?.message || '操作失败')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /** 一键修复签名（Steam 更新后 rva 整体平移导致失效） */
+  const repairPattern = async () => {
+    setBusy('pattern')
+    try {
+      const r = await api.kernel.patternRepair()
+      setPattern(r.after)
+      if (r.okAll) {
+        const fixed = r.results.filter((x) => x.ok).map((x) => `${x.key} ${x.changed} 条`)
+        message.success(`签名已修复（${fixed.join('，') || '无需改动'}），重启 Steam 后生效`)
+      } else {
+        message.warning('还有签名没能修好，可能需要从上游同步新版签名')
+      }
+    } catch (e: any) {
+      message.error('修复失败：' + (e?.message || '未知错误'))
     } finally {
       setBusy('')
     }
@@ -513,6 +536,86 @@ export default function KernelPage() {
         <div className="sv-hint" style={{ marginTop: 6 }}>
           只写 <span className="sv-mono">AppList\&lt;序号&gt;.txt</span>，并且只清理本工具写过的条目，不会动别人的文件；写入后会自动备份到本地，Steam 大版本更新后可一键恢复。
         </div>
+      </div>
+
+      <div className="sv-panel" style={{ marginBottom: 16 }}>
+        <div className="sv-panel-title">
+          <SafetyCertificateOutlined /> 签名库
+          <Tag color={pattern?.okAll ? 'green' : pattern ? 'orange' : 'default'} style={{ marginLeft: 6 }}>
+            {pattern ? (pattern.okAll ? '正常' : '需要修复') : '未检测'}
+          </Tag>
+        </div>
+
+        {pattern ? (
+          <>
+            <div style={{ color: 'var(--dim)', fontSize: 12.5, marginBottom: 10, lineHeight: 1.7 }}>
+              Steam 每次更新都会让内核的签名偏移失效，表现为启动 Steam 弹
+              「signature file not found」。程序按 dll 里的真实特征码重新对齐，改前自动备份。
+            </div>
+            {(pattern.items || []).map((it) => (
+              <div
+                key={it.key}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '6px 0',
+                  borderTop: '1px solid var(--line)',
+                  fontSize: 12.5,
+                }}
+              >
+                <Tag
+                  color={it.status === 'ok' ? 'green' : it.status === 'stale' ? 'orange' : 'red'}
+                >
+                  {it.status === 'ok'
+                    ? '正常'
+                    : it.status === 'stale'
+                      ? '需修复'
+                      : it.status === 'missing'
+                        ? '缺签名'
+                        : '不可用'}
+                </Tag>
+                <span style={{ minWidth: 190 }}>{it.label}</span>
+                <span style={{ color: 'var(--dim)' }}>
+                  {it.total ? `${it.rvaOk}/${it.total} 匹配` : it.message}
+                </span>
+              </div>
+            ))}
+            {pattern.items?.find((x) => x.status === 'stale') ? (
+              <div style={{ color: 'var(--err)', fontSize: 12, marginTop: 6 }}>
+                {pattern.items.find((x) => x.status === 'stale')?.message}
+              </div>
+            ) : null}
+            <Space wrap style={{ marginTop: 10 }}>
+              <Button
+                type="primary"
+                icon={<SyncOutlined />}
+                loading={busy === 'pattern'}
+                disabled={!pattern.fixable}
+                onClick={repairPattern}
+              >
+                一键修复签名
+              </Button>
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={async () => {
+                  try {
+                    setPattern(await api.kernel.patternStatus())
+                  } catch (e: any) {
+                    message.error(e?.message || '检测失败')
+                  }
+                }}
+              >
+                重新检测
+              </Button>
+            </Space>
+            <div style={{ color: 'var(--dim)', fontSize: 11.5, marginTop: 8 }}>
+              修复后要完全退出 Steam 再启动（关窗口不够，需退出托盘）。
+            </div>
+          </>
+        ) : (
+          <div style={{ color: 'var(--dim)', fontSize: 12.5 }}>正在检测签名…</div>
+        )}
       </div>
 
       <div className="sv-panel">

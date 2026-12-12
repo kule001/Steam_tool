@@ -71,7 +71,26 @@ function setMedium(file) {
 }
 
 function main() {
-  const targets = process.argv.slice(2).length ? process.argv.slice(2).map((p) => path.resolve(p)) : DEFAULT_TARGETS
+  const argv = process.argv.slice(2)
+  // --dirs：只修目录本身的标签（快，适合启动时调用；子文件靠继承）
+  const dirsOnly = argv.includes('--dirs')
+  const list = argv.filter((a) => a !== '--dirs')
+  const targets = list.length ? list.map((p) => path.resolve(p)) : DEFAULT_TARGETS
+
+  if (dirsOnly) {
+    let n = 0
+    for (const t of targets) {
+      if (!fs.existsSync(t)) continue
+      const label = labelOf(t)
+      if (label !== 'Low') continue
+      if (setMedium(t)) {
+        n++
+        console.log('  目录标签已提升：' + path.relative(root, t))
+      }
+    }
+    console.log(n ? '✓ 目录完整性标签已恢复为「中等」' : '目录完整性标签正常')
+    return
+  }
   let checked = 0
   let fixed = 0
   const failed = []

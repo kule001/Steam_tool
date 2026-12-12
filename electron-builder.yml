@@ -2,7 +2,8 @@ appId: com.kou.steamvault
 productName: SteamVault
 copyright: Copyright © 2026 Kou
 directories:
-  output: release
+  # 打包产物统一输出到工作区的 out ，每次打包覆盖旧产物（不再产生 out* 一堆残留）
+  output: ../out
   buildResources: build
 # 直接复用已安装的 electron 发行版，避免打包时再次联网下载 115MB
 electronDist: node_modules/electron/dist
@@ -30,6 +31,12 @@ win:
   artifactName: SteamVault-${version}-Setup.${ext}
   # 未签名 exe：不校验更新包签名，否则自更新会被自己的包拒掉
   verifyUpdateCodeSignature: false
+  # 不调 rcedit 写 exe 版本信息。
+  # 原因：本机 Defender 对刚生成的 exe 有实时扫描句柄，rcedit 会报 "Unable to commit changes"；
+  # 而中文路径的工作区**加不上 Defender 排除项**（Add-MpPreference 按 ANSI 存路径，
+  # "工作区" 会被存成乱码 ¹¤×÷Çø，排除项形同虚设）。
+  # 关掉后 exe 属性里没有产品名（显示 Electron 默认），但应用内「关于」读的是 package.json，不受影响。
+  signAndEditExecutable: false
 nsis:
   oneClick: true
   perMachine: false

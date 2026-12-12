@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync, spawn } = require('node:child_process')
 const { log, stamp, isInside } = require('./util')
-const { download } = require('./net')
+const { download, rawRequest } = require('./net')
 
 const KERNEL_FILES = [
   { name: 'OpenSteamTool.dll', role: '核心 DLL（Hook 引擎）', required: true },
@@ -180,7 +180,27 @@ function installKernelFromZip(steamPath, zipPath) {
   if (!isSteamDir(steamPath)) throw new Error('Steam 目录无效：' + steamPath)
   if (!fs.existsSync(zipPath)) throw new Error('压缩包不存在：' + zipPath)
 
-  const zip = new AdmZip(zipPath)
+  // 刚下载的 zip 会被 Defender 实时扫描独占，AdmZip 打开会抛
+  // "UNKNOWN: unknown error, open ..."，等一会儿再试几次就能过。
+  let zip = null
+  let lastErr = null
+  for (let i = 0; i < 5; i += 1) {
+    try {
+      zip = new AdmZip(zipPath)
+      break
+    } catch (e) {
+      lastErr = e
+      const t = Date.now() + 900
+      while (Date.now() < t) {
+        // 同步等待：这个函数在 IPC 里是同步路径，用忙等代价可接受（最多 900ms）
+      }
+    }
+  }
+  if (!zip) {
+    throw new Error(
+      `压缩包读取失败（可能被杀软正在扫描）：${lastErr ? lastErr.message : '未知'}。稍等几秒重试，或用「从 zip 安装」手动选文件`
+    )
+  }
   const entries = zip.getEntries().filter((e) => {
     if (e.isDirectory) return false
     const base = path.basename(e.entryName)
@@ -230,12 +250,27 @@ function installKernelFromDir(steamPath, srcDir) {
  * 从 GitHub Release 下载最新内核到临时目录后安装
  */
 async function installKernelFromRelease(steamPath, mirrorBase) {
+  // 先看本地有没有用户自己那套能跑的文件：有就恢复，别拿网上的覆盖
+  // （GitHub 最新 1.4.8 比某些用户的 1.5.6 还旧，降级会直接闪退）
+  try {
+    const backup = findUsableBackup(steamPath)
+    if (backup) {
+      log('info', '发现本地内核备份，优先恢复：' + require('node:path').basename(backup))
+      return restoreKernelFromBackup(steamPath)
+    }
+  } catch (_) {}
+
   log('info', '查询 OpenSteamTool 最新 Release…')
   const apiUrl = mirrorBase
     ? mirrorBase.replace(/\/$/, '') + '/repos/OpenSteam001/OpenSteamTool/releases/latest'
     : RELEASE_API
   const { download: dl } = require('./net')
-  const res = await dl(apiUrl, path.join(require('node:os').tmpdir(), 'ost-release.json'))
+  // 临时文件放在 Steam 目录下的 .ost-tmp：
+  // %TEMP% 里的 OpenSteamTool zip 会被 Defender 判为威胁直接隔离（实测 4 次），
+  // 而 Steam 目录是纯英文路径、可以加排除项，放这里就不会被动。
+  const tmpDir = path.join(steamPath, '.ost-tmp')
+  fs.mkdirSync(tmpDir, { recursive: true })
+  const res = await dl(apiUrl, path.join(tmpDir, 'ost-release.json'))
   const info = JSON.parse(fs.readFileSync(res.path, 'utf8'))
   const assets = Array.isArray(info.assets) ? info.assets : []
   const asset =
@@ -244,11 +279,120 @@ async function installKernelFromRelease(steamPath, mirrorBase) {
     null
   if (!asset) throw new Error('该 Release 中没有 zip 资产，请手动下载')
 
-  const tmpZip = path.join(require('node:os').tmpdir(), asset.name)
+  const tmpZip = path.join(tmpDir, asset.name)
   log('info', '下载内核 ' + asset.name + ' …')
-  await download(asset.browser_download_url, tmpZip)
+  // 走 API 的 asset 端点而不是 browser_download_url：
+  // 国内直链（github.com/releases/download/...）基本被墙，实测 HEAD 能过、GET 被重置；
+  // 而 api.github.com 是通的，带上 Accept: application/octet-stream 就能拿到 zip（实测 46 秒 / 1.1MB）。
+  const assetApi = `https://api.github.com/repos/OpenSteam001/OpenSteamTool/releases/assets/${asset.id}`
+  let downloaded = false
+  try {
+    const res = await rawRequest(assetApi, {
+      timeout: 180000,
+      headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
+    })
+    if (res.status === 200 && res.buffer && res.buffer.length) {
+      fs.writeFileSync(tmpZip, res.buffer)
+      downloaded = true
+    }
+  } catch (e) {
+    log('warn', 'API 下载失败，改试直链：' + e.message)
+  }
+  if (!downloaded) {
+    const r = await download(asset.browser_download_url, tmpZip)
+    if (!r || !r.size) throw new Error('内核下载失败，请手动下载后用「从 zip 安装」')
+    downloaded = true
+  }
+  // 确认落盘（Defender 可能会短暂占用，给个存在性校验）
+  if (!fs.existsSync(tmpZip)) throw new Error('内核包没有落盘：' + tmpZip)
   const result = installKernelFromZip(steamPath, tmpZip)
   return Object.assign({ tag: info.tag_name || '', asset: asset.name, zip: tmpZip }, result)
+}
+
+/**
+ * 读 DLL 里的产品版本号（PE 资源里的 FileVersion/ProductVersion 都是明文）
+ * 从 latin1 视图里扫 x.y.z，取最后一个 —— 实测 OpenSteamTool.dll 扫出来是
+ * "1.0.0,5.5.0,1.4.8"，最后那个才是真正的产品版本。
+ */
+function readDllVersion(file) {
+  try {
+    const text = fs.readFileSync(file).toString('latin1')
+    const all = text.match(/\d+\.\d+\.\d+/g) || []
+    return all.length ? all[all.length - 1] : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+/** 版本号比较：1.5.6 > 1.4.8 */
+function cmpVersion(a, b) {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
+/**
+ * 从 ost-backup 里找一份可用的旧内核（含全部 3 个 DLL 的目录），**取版本号最高的那份**。
+ *
+ * 为什么要这个：GitHub 上最新的 1.4.8 比某些用户正在用的 1.5.6 还旧，
+ * 盲目装 latest 会**降级**，而旧版内核和当前 Steam 不一定兼容 → 启动直接闪退。
+ * 所以先看用户自己那套能跑的文件，按版本号挑最高的恢复，不要拿网上的覆盖。
+ */
+function findUsableBackup(steamPath) {
+  const root = path.join(steamPath, 'ost-backup')
+  if (!fs.existsSync(root)) return null
+  let dirs = []
+  try {
+    dirs = fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+  } catch (_) {
+    return null
+  }
+  const usable = []
+  for (const name of dirs) {
+    const dir = path.join(root, name)
+    const ok = KERNEL_FILES.every((k) => {
+      try {
+        return fs.statSync(path.join(dir, k.name)).size > 0
+      } catch (_) {
+        return false
+      }
+    })
+    if (!ok) continue
+    const ver = readDllVersion(path.join(dir, 'OpenSteamTool.dll'))
+    usable.push({ dir, name, ver })
+  }
+  if (!usable.length) return null
+  // 版本号高的优先；读不出或同版本时按目录名（时间）新的优先
+  usable.sort((a, b) => {
+    const d = cmpVersion(b.ver, a.ver)
+    if (d) return d
+    return b.name.localeCompare(a.name)
+  })
+  return usable[0].dir
+}
+
+/**
+ * 从本地备份恢复内核（不动 pattern 目录）
+ */
+function restoreKernelFromBackup(steamPath) {
+  const dir = findUsableBackup(steamPath)
+  if (!dir) throw new Error('没有可用的内核备份')
+  const installed = []
+  for (const k of KERNEL_FILES) {
+    const src = path.join(dir, k.name)
+    const dst = path.join(steamPath, k.name)
+    fs.copyFileSync(src, dst)
+    installed.push(k.name)
+  }
+  log('info', `内核已从备份恢复：${path.basename(dir)}（${installed.join(', ')}）`)
+  return { installed, source: 'backup', backupDir: dir }
 }
 
 function uninstallKernel(steamPath) {
@@ -498,6 +642,8 @@ async function restartSteam(steamPath, args = []) {
 }
 
 module.exports = {
+  findUsableBackup,
+  restoreKernelFromBackup,
   KERNEL_FILES,
   detectSteamPath,
   isSteamDir,

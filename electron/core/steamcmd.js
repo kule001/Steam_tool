@@ -65,6 +65,12 @@ async function appInfo(appId) {
     name: common.name ? String(common.name) : '',
     nameZh: nameZh || '',
     type: common.type ? String(common.type) : '',
+    // DLC 的 depot 归主游戏所有，单独拼装必然没有清单 —— 要靠 parent 入库
+    parent: common.parent
+      ? String(common.parent)
+      : root.extended && root.extended.dlcforappid
+        ? String(root.extended.dlcforappid)
+        : '',
     oslist: common.oslist ? String(common.oslist) : '',
     depots,
     dlcs,

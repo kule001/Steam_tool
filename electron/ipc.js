@@ -10,6 +10,11 @@ const AdmZip = require('adm-zip')
 const { log, onLog, logHistory, dataDir, humanSize } = require('./core/util')
 const settings = require('./core/settings')
 const steam = require('./core/steam')
+const covers = require('./core/covers')
+const coverCache = require('./core/coverCache')
+const popular = require('./core/popular')
+const browse = require('./core/browse')
+const genres = require('./core/genres')
 const luaCore = require('./core/lua')
 const stfile = require('./core/stfile')
 const zipRepo = require('./core/zipRepo')
@@ -18,6 +23,7 @@ const manifestRec = require('./core/manifestRec')
 const greenluma = require('./core/greenluma')
 const hosts = require('./core/hosts')
 const synthLua = require('./core/synthLua')
+const patternRepair = require('./core/patternRepair')
 const keyDb = require('./core/keyDb')
 const appSearch = require('./core/appSearch')
 const storage = require('./core/storage')
@@ -210,6 +216,32 @@ async function fetchLuaOnline(appId, templates) {
   const tried = []
   const deadline = Date.now() + 30000
 
+  // ---- DLC 特殊处理：DLC 的 depot 归主游戏所有，单独拼装必然拼不出清单 ----
+  // 正确做法是入库它的 parent（主游戏），DLC 会随主游戏自动解锁。
+  try {
+    const meta = await require('./core/steamcmd').appInfo(id)
+    if (meta.type === 'DLC' && meta.parent && meta.parent !== id) {
+      log('info', `${id} 是 DLC（${meta.name || ''}），改为入库主游戏 ${meta.parent}`)
+      const parentRes = await fetchLuaOnline(meta.parent, templates)
+      return {
+        ...parentRes,
+        viaDlc: {
+          dlcAppId: id,
+          dlcName: meta.name || '',
+          parentAppId: meta.parent,
+        },
+        // 脚本内容、解析结果都是主游戏的，但要让前端知道是为了哪个 DLC 入库的
+        text: parentRes.text,
+        note:
+          `${id} 是 DLC，已改为入库主游戏 ${meta.parent}` +
+          (parentRes.note ? `（${parentRes.note}）` : ''),
+      }
+    }
+  } catch (e) {
+    // 查不到元数据就按普通游戏继续走
+    if (!/steamcmd|404|结构化/.test(e.message)) throw e
+  }
+
   for (const tpl of list) {
     const base = String(tpl).replace(/\{appid\}/gi, id).replace(/\{APPID\}/g, id)
     const cands = preferMirror(expandUrlCandidates(base))
@@ -244,19 +276,35 @@ async function fetchLuaOnline(appId, templates) {
   if (definitive || allTransport) {
     // 兜底：不依赖任何仓库，直接用 steamcmd 的公开 depot/清单 GID 拼一个
     try {
-      const synth = await synthLua.build(id)
+      // 先按完整模式拼（要求有清单或密钥），失败再宽松拼（只保证能入库）
+      let synth = null
+      let lenient = false
+      try {
+        synth = await synthLua.build(id)
+      } catch (_) {
+        synth = await synthLua.build(id, { lenient: true })
+        lenient = true
+      }
       const parsed = luaCore.parseLua(synth.text, `${id}.lua`)
-      log('warn', `在线源均未收录 ${id}，已用 steamcmd 元数据本地拼装（无 depot 密钥）`)
+      log(
+        lenient ? 'warn' : 'info',
+        lenient
+          ? `在线源均未收录 ${id}，已生成最小脚本（仅入库，可能下载不了内容）`
+          : `在线源均未收录 ${id}，已用 steamcmd 元数据本地拼装`
+      )
       return {
         text: synth.text,
         url: `steamcmd://info/${id}`,
         parsed,
         provider: 'steamcmd',
         synthesized: true,
+        minimal: lenient,
         keys: synth.withKeys,
-        note: synth.withKeys
-          ? `已用 Steam 公开元数据 + 密钥库拼装（${synth.withKeys} 个密钥）`
-          : '脚本由 Steam 公开元数据生成，不含 depot 解密密钥',
+        note: lenient
+          ? 'Steam 侧还没有清单数据，已按最小脚本入库存档（库里能看到游戏，但可能下载不了内容）'
+          : synth.withKeys
+            ? `已用 Steam 公开元数据 + 密钥库拼装（${synth.withKeys} 个密钥）`
+            : '脚本由 Steam 公开元数据生成，不含 depot 解密密钥',
       }
     } catch (e) {
       tried.push('本地拼装 → ' + e.message)
@@ -278,7 +326,50 @@ function registerIpc(getWindow) {
     if (win && !win.isDestroyed()) win.webContents.send('log:line', line)
   })
 
+  // 后台补全分类索引（联网时抓一次，之后离线可用；不阻塞界面）
+  try {
+    genres.startBackgroundEnrich()
+  } catch (_) {}
+
   handle('env:detect', () => buildEnvInfo())
+
+  // 本地封面（Steam 客户端缓存里的图），比外网商店头图可靠得多
+  // 热门游戏推荐（Steam 商店精选接口 + 离线兜底）
+  // 游戏分类：按 Steam tag 分组浏览
+  handle('genres:list', () => genres.list())
+  handle('genres:browse', async ({ genre, offset, limit } = {}) => genres.browse({ genre, offset, limit }))
+
+  // 翻页浏览：本地名称索引按名称排序后分页
+  handle('browse:list', async ({ offset, limit, letter } = {}) => {
+    return browse.browse({ offset, limit, letter })
+  })
+
+  handle('popular:list', async ({ limit } = {}) => {
+    const steamPath = resolveSteamPath()
+    const idx = library.readIndex()
+    const extra = Object.keys(idx.items || {})
+    return popular.popular({ steamPath, limit: limit || 40, extraAppIds: extra })
+  })
+
+  handle('cover:local', ({ appId }) => {
+    const steamPath = resolveSteamPath()
+    return {
+      dataUrl: covers.localCoverDataUrl(steamPath, appId),
+      path: covers.localCoverPath(steamPath, appId),
+    }
+  })
+
+  // 封面临时缓存：下载到本地（退出时清空），前端用 svcover://<appid> 读
+  handle('cover:ensure', async ({ appId, urls } = {}) => {
+    const r = await coverCache.ensure(appId, urls)
+    return r ? { ok: true, appId: String(appId), cached: !!r.cached } : { ok: false, appId: String(appId) }
+  })
+  handle('cover:prefetch', async ({ pairs } = {}) => {
+    coverCache.prefetch(pairs || [])
+    return { started: (pairs || []).length }
+  })
+  handle('cover:cache-stats', () => coverCache.stats())
+  handle('cover:cache-clear', () => coverCache.clear(true))
 
   handle('env:set-steam-path', ({ steamPath }) => {
     const p = steam.detectSteamPath(steamPath)
@@ -546,6 +637,22 @@ function registerIpc(getWindow) {
     const steamPath = requireSteamPath()
     const result = steam.uninstallKernel(steamPath)
     return Object.assign({ env: buildEnvInfo() }, result)
+  })
+
+  // OpenSteamTool 签名（pattern）诊断与修复
+  // Steam 每次更新会让 dll 段整体平移，TOML 里的 rva 全部失效 → 启动弹「signature not found」
+  handle('kernel:pattern-status', () => {
+    const steamPath = requireSteamPath()
+    return patternRepair.diagnose(steamPath)
+  })
+  handle('kernel:pattern-repair', () => {
+    const steamPath = requireSteamPath()
+    const r = patternRepair.repair(steamPath)
+    log(
+      'info',
+      `签名修复：${r.results.map((x) => `${x.key}(${x.ok ? '修正 ' + x.changed + ' 条' : x.message})`).join('，')}`
+    )
+    return r
   })
 
   handle('steam:launch', ({ onlineFix }) => {

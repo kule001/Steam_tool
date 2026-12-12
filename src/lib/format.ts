@@ -43,6 +43,27 @@ export function coverUrl(appId: string, mirror?: string): string {
   return `${base.replace(/\/$/, '')}/${appId}/header.jpg`
 }
 
+/**
+ * 封面候选地址（按顺序回退）。
+ *
+ * 为什么要有多个：
+ *   · 商店头图（store_item_assets）要等官方爬虫，新游戏没有；
+ *   · 库资源（steam/apps/…/header.jpg、library_600x900.jpg）覆盖已发售的老游戏，实测国内可通；
+ *   · 本地 Steam 客户端缓存（covers.local）覆盖用户装过的游戏，最优先。
+ * 前端在 onError 里换下一个候选，全挂了才显示占位色块。
+ */
+export function coverUrls(appId: string, mirror?: string): string[] {
+  const out: string[] = []
+  const first = coverUrl(appId, mirror)
+  if (first) out.push(first)
+  // 库资源兜底：横版没有就退竖版（裁切显示）
+  const lib = `https://media.steampowered.com/steam/apps/${appId}/`
+  out.push(lib + 'header.jpg')
+  out.push(lib + 'library_600x900.jpg')
+  out.push(lib + 'capsule_184x184.jpg')
+  return out.filter((v, i) => out.indexOf(v) === i)
+}
+
 /** 由字符串生成稳定的色相，用于封面占位渐变 */
 export function hueOf(text: string): number {
   let h = 0

@@ -4,7 +4,7 @@
 
 技术栈：Electron 33 + React 18 + TypeScript + Ant Design 5 + Tailwind CSS + Zustand。
 
-当前版本：**1.2.2**（变更明细见 [CHANGELOG.md](./CHANGELOG.md)）
+当前版本：**1.3.0**（变更明细见 [CHANGELOG.md](./CHANGELOG.md)）
 
 ---
 
@@ -23,12 +23,15 @@ node scripts/bump-version.js --show             # 只看当前版本
 版本号只有一个来源（`package.json`），打包产物名 `SteamVault-${version}-Setup.exe` 引用它，
 界面「关于」显示的也是它，不会出现三处不一致。
 
+**产物位置**：所有打包产物统一输出到**工作区 `out\`**（`D:\工作区\<会话>\out\`），新的直接覆盖旧的，不再在项目里堆 `out*` 一堆残留。
+成品是 `out\app\SteamVault.exe`，可双击运行；项目目录里只留源码和必要文件。
+
 标准发布步骤：
 
 ```bash
 node scripts/bump-version.js minor "本次改动说明"
 npm run build
-npx electron-builder --win dir -c.directories.output=outXX   # 完事后跑一次 清理残留.bat
+npx electron-builder --win dir -c.directories.output=../out   # 产物落在工作区 out，覆盖式的
 ```
 
 ---
@@ -63,7 +66,7 @@ Release 里带 `SteamVault-x.y.z-Setup.exe`、`latest.yml`（更新清单）、`
 | 模块 | 能力 |
 | --- | --- |
 | 游戏库 | 扫描 `<Steam>/config/lua`，把每个 `.lua` / `.st` 解析成卡片：封面、名称、depot 数、密钥数、清单数、文件大小、更新时间；搜索、筛选、批量选择、批量移除 |
-| 入库 | ① AppID 快速入库 ② 粘贴脚本解析后原样导入 ③ 手动构建（Depot 表格 + 实时 Lua 预览）④ 拖入 `.lua` / `.st` / `.zip` 批量导入；可勾选**同时入库该游戏的全部 DLC**（DLC 列表取自 Steam 公开元数据，每个 DLC 单独生成脚本并入库） |
+| 入库 | ① AppID 快速入库 ② 粘贴脚本解析后原样导入 ③ 手动构建（Depot 表格 + 实时 Lua 预览）④ 拖入 `.lua` / `.st` / `.zip` 批量导入；可勾选**同时入库该游戏的全部 DLC**（DLC 列表取自 Steam 公开元数据，每个 DLC 单独生成脚本并入库；入库后 DLC 收纳在本体游戏卡片下方，不单独占位） |
 | 脚本编辑 | 结构化编辑 depot：ID / depot key / manifest GID / mode；保存时重新生成规范 Lua；改动前自动备份旧文件 |
 | 内核管理 | 检测三个 DLL 是否齐全、显示大小与时间、一键从 GitHub Release 安装、从本地 zip 安装、卸载（移到 `ost-backup`，不删）、打开目录 |
 | 配置 | `opensteamtool.toml` 图形化编辑：清单上游、超时、统计、附加 Lua 目录、注入、云存档、镜像模板；保留未识别的自定义段落 |
@@ -98,7 +101,7 @@ Windows 上也可以直接双击：
 - `打包安装包.bat` —— 打包免安装版到 `app\`
 - `清理残留.bat` —— 清理打包产物目录（`out*` / `portable` / `release`…）；被杀软占用的文件会自动安排「重启后删除」
 
-免安装版产物：`app\SteamVault.exe`（分包：`SteamVault-1.0.0-win-x64-portable.zip`）
+免安装版产物：工作区 `out\app\SteamVault.exe`（每次打包覆盖旧的）
 
 > 需要 Node.js 18+；已装 Steam 的话程序会自动从注册表 `HKCU\Software\Valve\Steam\SteamPath` 读取安装目录，读不到可在「内核」页手动指定。
 >
@@ -225,7 +228,7 @@ npx electron .
 这条已修：v1.0 早期版本用了 `requestSingleInstanceLock`，上一次进程如果没能把窗口显示出来，会一直占着锁，之后每次双击都静默退出。现在锁已移除，并加了 6 秒强制显示兜底。若仍无反应，按下面第 5 条查环境。
 
 **4. 日志里有「页面加载失败」**
-渲染进程加载不到 `dist/index.html`；打包产物缺文件时会出现。重新打包（`npx electron-builder --win dir -c.directories.output=app-tmp`）或直接跑 `npm start`。
+渲染进程加载不到 `dist/index.html`；打包产物缺文件时会出现。重新打包（`npx electron-builder --win dir -c.directories.output=../out`）或直接跑 `npm start`。
 
 **5. exe 一点就消失、没有任何日志**
 说明进程在 Chromium 初始化前就退了，典型是杀软拦截（本机 `app.asar` 曾长期被占用，连目录都改不了名）。做法：把 `app` 目录加入白名单、右键 exe → 属性 → 勾「解除锁定」、装 VC++ 2015-2022 x64 运行库；再用 `诊断.bat` 的第 5 节看结果。

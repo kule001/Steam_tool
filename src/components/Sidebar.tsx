@@ -13,6 +13,7 @@ import type { View } from '../types'
 
 const NAV: Array<{ key: View; label: string; icon: ReactNode; hint: string }> = [
   { key: 'library', label: '游戏库', icon: <AppstoreOutlined />, hint: '浏览与管理已入库的 AppID' },
+  { key: 'add', label: '入库', icon: <PlusOutlined />, hint: '搜索 Steam 游戏并入库' },
   { key: 'kernel', label: '内核', icon: <CloudServerOutlined />, hint: 'OpenSteamTool 安装与 Steam 启动' },
   { key: 'config', label: '配置', icon: <SettingOutlined />, hint: 'opensteamtool.toml 图形化编辑' },
   { key: 'toolbox', label: '工具', icon: <ToolOutlined />, hint: '备份、清单码查询、维护' },
@@ -50,7 +51,7 @@ export default function Sidebar() {
         </div>
         <div>
           <div className="sv-brand-title">SteamVault</div>
-          <div className="sv-brand-sub">入库管家 v1.0</div>
+          <div className="sv-brand-sub">入库管家 v{env?.appVersion || '1.0'}</div>
         </div>
       </div>
 
@@ -59,7 +60,7 @@ export default function Sidebar() {
           type="primary"
           icon={<PlusOutlined />}
           block
-          onClick={() => openAdd()}
+          onClick={() => setView('add')}
           style={{ height: 34, fontWeight: 600 }}
         >
           入库
@@ -68,7 +69,7 @@ export default function Sidebar() {
 
       <nav className="sv-nav">
         <div className="sv-nav-group">库</div>
-        {NAV.slice(0, 1).map((n) => (
+        {NAV.slice(0, 2).map((n) => (
           <Tooltip key={n.key} title={n.hint} placement="right" mouseEnterDelay={0.6}>
             <div
               className={'sv-nav-item' + (view === n.key ? ' active' : '')}
@@ -76,13 +77,13 @@ export default function Sidebar() {
             >
               {n.icon}
               <span>{n.label}</span>
-              <span className="sv-nav-badge">{installed}</span>
+              {n.key === 'library' ? <span className="sv-nav-badge">{installed}</span> : null}
             </div>
           </Tooltip>
         ))}
 
         <div className="sv-nav-group">系统</div>
-        {NAV.slice(1).map((n) => (
+        {NAV.slice(2).map((n) => (
           <Tooltip key={n.key} title={n.hint} placement="right" mouseEnterDelay={0.6}>
             <div
               className={'sv-nav-item' + (view === n.key ? ' active' : '')}

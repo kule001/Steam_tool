@@ -26,6 +26,23 @@ const api = {
     importText: (text, fileName) => call('library:import-text', { text, fileName }),
     pickAndImport: () => call('library:pick-and-import'),
   },
+  genres: {
+    list: () => call('genres:list'),
+    browse: (genre, offset, limit) => call('genres:browse', { genre, offset, limit }),
+  },
+  browse: {
+    list: (offset, limit, letter) => call('browse:list', { offset, limit, letter }),
+  },
+  popular: {
+    list: (limit) => call('popular:list', { limit }),
+  },
+  covers: {
+    ensure: (appId, urls) => call('cover:ensure', { appId, urls }),
+    prefetch: (pairs) => call('cover:prefetch', { pairs }),
+    cacheStats: () => call('cover:cache-stats'),
+    cacheClear: () => call('cover:cache-clear'),
+    local: (appId) => call('cover:local', { appId }),
+  },
   lua: {
     parseText: (text, fileName) => call('lua:parse-text', { text, fileName }),
     parseFile: (filePath) => call('lua:parse-file', { filePath }),
@@ -40,6 +57,8 @@ const api = {
     installPath: (zipPath) => call('kernel:install-path', { zipPath }),
     installRelease: () => call('kernel:install-release'),
     uninstall: () => call('kernel:uninstall'),
+    patternStatus: () => call('kernel:pattern-status'),
+    patternRepair: () => call('kernel:pattern-repair'),
   },
   steam: {
     launch: (onlineFix) => call('steam:launch', { onlineFix }),

@@ -16,22 +16,27 @@ if not exist "node_modules\electron" (
   call npm install --no-audit --no-fund
 )
 
-echo [2/3] 修正产物完整性标签 ...
-call node scripts\fix-integrity.js portable-tmp\win-unpacked
-echo [2/2] 正在打包免安装版到 portable\ ...
+rem 产物统一输出到「工作区 out\」，新的覆盖旧的
+set OUTDIR=%~dp0..\out
+
+echo [2/3] 正在打包免安装版到 ..\out ...
 call npm run build
-call npx electron-builder --win dir --x64 -c.directories.output=portable-tmp
+call npx electron-builder --win dir --x64 -c.directories.output="%OUTDIR%"
 if errorlevel 1 (
   echo [错误] 打包失败，请查看上面的输出
   pause
   exit /b 1
 )
-if exist "portable" (
-  echo 已存在 portable 目录，新产物在 portable-tmp\win-unpacked，请手动替换
+
+rem 成品放成 out\app\，方便直接双击
+if exist "%OUTDIR%\app" rmdir /s /q "%OUTDIR%\app"
+move "%OUTDIR%\win-unpacked" "%OUTDIR%\app" >nul 2>&1
+if exist "%OUTDIR%\app\SteamVault.exe" (
+  echo [3/3] 修正产物完整性标签 ...
+  call node scripts\fix-integrity.js "%OUTDIR%\app"
 ) else (
-  move "portable-tmp\win-unpacked" "portable"
-  rmdir "portable-tmp"
+  echo [警告] 没找到成品：%OUTDIR%\app\SteamVault.exe
 )
 echo.
-echo 完成。直接双击 启动便携版.bat 即可运行
+echo 完成。成品：%OUTDIR%\app\SteamVault.exe
 pause

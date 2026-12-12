@@ -340,8 +340,8 @@ function registerIpc(getWindow) {
   handle('genres:browse', async ({ genre, offset, limit } = {}) => genres.browse({ genre, offset, limit }))
 
   // 翻页浏览：本地名称索引按名称排序后分页
-  handle('browse:list', async ({ offset, limit, letter, hideDlc } = {}) => {
-    return browse.browse({ offset, limit, letter, hideDlc })
+  handle('browse:list', async ({ offset, limit, letter } = {}) => {
+    return browse.browse({ offset, limit, letter })
   })
 
   handle('popular:list', async ({ limit } = {}) => {

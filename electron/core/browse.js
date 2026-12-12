@@ -13,7 +13,7 @@ const path = require('node:path')
 
 const appSearch = require('./appSearch')
 const { dataDir, log } = require('./util')
-const { isDlcOrDerivative, isChildOfKnownGame, isJunkName, nameKey, normName } = require('./names')
+const { isDlcOrDerivative, isJunkName, nameKey } = require('./names')
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -176,57 +176,14 @@ async function letterMap() {
  * 分页浏览
  * @param {{offset?:number, limit?:number, letter?:string}} opts
  */
-/**
- * 造一个「是不是该隐藏的 DLC」判断函数。
- *
- * 关键词命中的（皮肤包 / 礼包 / 原声…）在 allSorted 里已经滤掉了；这里补两类漏网的：
- *
- *  ① 同前缀成组：「月圆之夜 - 红爪套」「月圆之夜 - 命定的猎手」「月圆之夜 - 花匠」
- *     —— 本体名在 Steam 索引里是英文（Night of the Full Moon），跟 DLC 的中文前缀对不上，
- *     所以没法靠「父名存在」判断。但**同一前缀出现 ≥2 次**这一族基本都是 DLC / 衍生条目。
- *  ② 单个带分隔符的（「魔法工艺-机械之城」）无法靠名字确定，宁可留着也不误删本体。
- */
-function makeDlcFilter(list, hideDlc) {
-  if (!hideDlc) return () => false
-
-  /** 取出「A - B / A：B」里的 A（规范化后），没有分隔符返回 '' */
-  const prefixOf = (name) => {
-    const m = /^(.{2,40}?)\s*[-—–:：]\s*(.{1,60})$/.exec(String(name || ''))
-    return m ? normName(m[1]) : ''
-  }
-
-  const prefixCount = new Map()
-  for (const it of list) {
-    const p = prefixOf(it.name)
-    if (p) prefixCount.set(p, (prefixCount.get(p) || 0) + 1)
-  }
-
-  return (name) => {
-    if (isDlcOrDerivative(name)) return true
-    const p = prefixOf(name)
-    // 同一前缀成组出现 → 这一族是 DLC / 衍生作，整组隐藏
-    if (p && (prefixCount.get(p) || 0) >= 2) return true
-    return false
-  }
-}
-
 async function browse(opts = {}) {
   const list = await allSorted()
-  // 勾了「隐藏 DLC 内容」：只留本体游戏
-  const hideDlc = !!opts.hideDlc
   const limit = Math.min(120, Math.max(1, Number(opts.limit) || 30))
   const letter = String(opts.letter || '').trim().toUpperCase()
 
   let pool = list
-  if (hideDlc) {
-    const isDlc = makeDlcFilter(list, true)
-    const kept = []
-    for (const it of pool) if (!isDlc(it.name)) kept.push(it)
-    log('info', '隐藏 DLC：' + pool.length + ' → ' + kept.length)
-    pool = kept
-  }
   if (letter && letter !== '全部') {
-    pool = pool.filter((item) => nameKey(item.name) === letter)
+    pool = list.filter((item) => nameKey(item.name) === letter)
   }
 
   const offset = Math.max(0, Number(opts.offset) || 0)
@@ -242,4 +199,4 @@ async function browse(opts = {}) {
   }
 }
 
-module.exports = { browse, allSorted, letterMap, makeDlcFilter }
+module.exports = { browse, allSorted, letterMap }

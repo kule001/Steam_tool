@@ -140,6 +140,8 @@ function createWindow() {
     minHeight: 700,
     backgroundColor: '#0a0e13',
     title: 'SteamVault · 入库管家',
+    // 窗口与任务栏图标（exe 文件本身的图标由构建时嵌入，见 build/icon.ico）
+    icon: path.join(__dirname, 'assets/icon.ico'),
     show: false,
     autoHideMenuBar: true,
     webPreferences: {

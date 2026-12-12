@@ -9,6 +9,7 @@ import {
 import { Button, Tooltip } from 'antd'
 import type { ReactNode } from 'react'
 import { useAppStore } from '../store/appStore'
+import logoUrl from '../assets/logo.png'
 import type { View } from '../types'
 
 const NAV: Array<{ key: View; label: string; icon: ReactNode; hint: string }> = [
@@ -20,18 +21,9 @@ const NAV: Array<{ key: View; label: string; icon: ReactNode; hint: string }> = 
   { key: 'logs', label: '日志', icon: <FileTextOutlined />, hint: '运行日志与错误追踪' },
 ]
 
+/** 品牌图标：直接用应用图标（app/build/icon.ico 里 128×128 那层导出的 PNG） */
 function BrandMark() {
-  return (
-    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path
-        d="M12 2.6 20 7v10l-8 4.4L4 17V7l8-4.4Z"
-        stroke="#dff0ff"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path d="M12 8.2v7.6M8.4 10.3v5.4M15.6 10.3v5.4" stroke="#9fd4ff" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
+  return <img src={logoUrl} alt="SteamVault" draggable={false} />
 }
 
 export default function Sidebar() {

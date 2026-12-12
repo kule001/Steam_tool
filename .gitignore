@@ -39,3 +39,6 @@ p1.png
 dlc-picker.png
 scripts/*-result.txt
 .DS_Store
+
+# 图标源图（2048×2048 带 alpha，5MB；icon.ico 已含所有尺寸，源图只在本地保留）
+build/icon-src.png

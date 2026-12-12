@@ -16,6 +16,17 @@ files:
   # 前端依赖（antd / react / zustand …）已在 devDependencies，由 vite 打进 dist/assets
 asar: true
 
+# 只保留实际会用到的界面语言包：简中 / 繁中 / 英 / 日 / 韩 / 法
+# Electron 默认会拖进 50 多种语言，光 locales/ 就 41MB（ml、ta、ur 这些根本用不上）。
+# 留这 6 种后约 3.3MB，省下近 38MB。
+electronLanguages:
+  - zh-CN
+  - zh-TW
+  - en-US
+  - ja
+  - ko
+  - fr
+
 # 打包后翻转 fuses：关掉 asar 完整性校验（见 scripts/after-pack.js）
 afterPack: ./scripts/after-pack.js
 
@@ -40,6 +51,8 @@ win:
   # 而中文路径的工作区**加不上 Defender 排除项**（Add-MpPreference 按 ANSI 存路径，
   # "工作区" 会被存成乱码 ¹¤×÷Çø，排除项形同虚设）。
   # 关掉后 exe 属性里没有产品名（显示 Electron 默认），但应用内「关于」读的是 package.json，不受影响。
+  # 保持 false：Defender 会对新生成的 exe 持有扫描句柄，rcedit 提交时报 "Unable to commit changes"。
+  # 图标与版本信息改为打包后由 scripts/set-exe-icon.js 手动写入（会重试，等 Defender 放手）。
   signAndEditExecutable: false
 nsis:
   oneClick: true

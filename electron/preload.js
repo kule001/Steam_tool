@@ -31,7 +31,7 @@ const api = {
     browse: (genre, offset, limit) => call('genres:browse', { genre, offset, limit }),
   },
   browse: {
-    list: (offset, limit, letter, hideDlc) => call('browse:list', { offset, limit, letter, hideDlc }),
+    list: (offset, limit, letter) => call('browse:list', { offset, limit, letter }),
   },
   popular: {
     list: (limit) => call('popular:list', { limit }),

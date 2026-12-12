@@ -47,7 +47,6 @@ export default function AddPage() {
   const [loadingPage, setLoadingPage] = useState(false)
   const [adding, setAdding] = useState('')
   const [withDlc, setWithDlc] = useState(false)
-  const [hideDlc, setHideDlc] = useState(false)
   const [dlcPick, setDlcPick] = useState<{ data: DlcPickerData | null; loading: boolean } | null>(null)
   const [dlcBusy, setDlcBusy] = useState(false)
   const [jumpText, setJumpText] = useState('')
@@ -98,7 +97,7 @@ export default function AddPage() {
     setLoadingPage(true)
     const req =
       genre === 'all'
-        ? api.browse.list(page * PAGE_SIZE, PAGE_SIZE, letter === '全部' ? '' : letter, hideDlc)
+        ? api.browse.list(page * PAGE_SIZE, PAGE_SIZE, letter === '全部' ? '' : letter)
         : api.genres.browse(genre, page * PAGE_SIZE, PAGE_SIZE)
     req
       .then((r: any) => {
@@ -117,7 +116,7 @@ export default function AddPage() {
     return () => {
       alive = false
     }
-  }, [mode, page, letter, genre, hits, hideDlc])
+  }, [mode, page, letter, genre, hits])
 
   // 名称搜索（防抖）
   useEffect(() => {
@@ -284,11 +283,6 @@ export default function AddPage() {
         <Checkbox checked={withDlc} onChange={(e) => setWithDlc(e.target.checked)}>
           入库时一并添加该游戏的全部 DLC
         </Checkbox>
-        <Tooltip title="勾选后浏览列表只显示游戏本体，隐藏 DLC / 皮肤 / 衍生作">
-          <Checkbox checked={hideDlc} onChange={(e) => setHideDlc(e.target.checked)}>
-            隐藏 DLC 内容
-          </Checkbox>
-        </Tooltip>
       </div>
 
       <div className="sv-addtabs">

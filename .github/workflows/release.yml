@@ -68,8 +68,9 @@ jobs:
           # npm 下来的 electron 发行包带着「低完整性」标签，
           # 从低完整性文件启动的进程一定是低完整性令牌 → 写不了 Steam 目录（EPERM）。
           # 必须在发布前把标签提升回中等，否则装完的用户一样会踩坑。
-          node scripts/fix-integrity.js release/win-unpacked
-          Get-ChildItem release -Filter *.exe | ForEach-Object {
+          # 产物目录由 electron-builder.yml 的 directories.output 决定，是 ../out 不是默认的 release
+          node scripts/fix-integrity.js out/win-unpacked
+          Get-ChildItem out/win-unpacked -Filter *.exe | ForEach-Object {
             icacls $_.FullName /setintegritylevel M | Out-Null
           }
           Write-Host '完整性标签已修正 ✓'

@@ -1,7 +1,7 @@
 {
   "name": "steamvault",
   "productName": "SteamVault",
-  "version": "1.15.0",
+  "version": "1.15.1",
   "private": true,
   "description": "SteamVault 入库管家 - 基于 OpenSteamTool 的 Steam 库管理工具",
   "main": "electron/main.js",
@@ -20,7 +20,8 @@
     "dist": "npm run build && electron-builder --win nsis",
     "pack": "npm run build && electron-builder --win dir",
     "version": "node scripts/bump-version.js",
-    "release": "node scripts/bump-version.js && npm run build && electron-builder --win dir"
+    "release": "node scripts/bump-version.js && npm run build && electron-builder --win dir",
+    "verify:asar": "node scripts/verify-asar.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",

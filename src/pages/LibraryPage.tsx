@@ -19,12 +19,14 @@ import type { LibItem } from '../types'
 /** DLC 紧凑行：嵌在本体游戏卡片下方 */
 function DlcRow({
   item,
+  busy,
   onOpen,
-  onRemove,
+  onToggle,
 }: {
   item: LibItem
+  busy: boolean
   onOpen: (it: LibItem) => void
-  onRemove: (it: LibItem) => void
+  onToggle: (it: LibItem, next: boolean) => void
 }) {
   const title = item.name || `AppID ${item.appId}`
   return (
@@ -34,19 +36,16 @@ function DlcRow({
       title={title}
     >
       <div className="sv-dlc-row-main">
+        <Checkbox
+          checked={item.installed}
+          disabled={busy}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) => {
+            e.stopPropagation()
+            onToggle(item, e.target.checked)
+          }}
+        />
         <span className="sv-dlc-row-name">{title}</span>
-        {item.installed ? (
-          <span
-            className="sv-dlc-row-act"
-            title="删除这个 DLC 的 lua"
-            onClick={(e) => {
-              e.stopPropagation()
-              onRemove(item)
-            }}
-          >
-            <DeleteOutlined />
-          </span>
-        ) : null}
       </div>
       <div className="sv-dlc-row-sub">
         <span className="sv-dlc-row-id">{item.appId}</span>
@@ -57,7 +56,7 @@ function DlcRow({
             <span className="sv-dlc-row-tag warn">无清单</span>
           )}
           <span className="sv-dlc-row-tag">{item.keyCount > 0 ? `密钥 ${item.keyCount}` : '无密钥'}</span>
-          {!item.installed ? <span className="sv-dlc-row-tag off">已移除</span> : null}
+          {!item.installed ? <span className="sv-dlc-row-tag off">未入库</span> : null}
         </span>
       </div>
     </div>
@@ -207,6 +206,8 @@ export default function LibraryPage() {
   const openAdd = useAppStore((s) => s.openAdd)
   const openDetail = useAppStore((s) => s.openDetail)
   const [dragging, setDragging] = useState(false)
+  /** 正在入库/移除中的 DLC（按 appId 记，用于勾选框禁用） */
+  const [dlcBusy, setDlcBusy] = useState<Set<string>>(new Set())
   /** 展开了 DLC 列表的本体游戏 AppID */
   const [openDlc, setOpenDlc] = useState<Record<string, boolean>>({})
 
@@ -391,6 +392,40 @@ export default function LibraryPage() {
       message.success('已重新写入 lua')
     } catch (e: any) {
       message.error(e?.message || '写入失败')
+    }
+  }
+
+  /**
+   * 勾选/取消某个 DLC 的入库状态。
+   * 勾上 → 用本体作基准调 dlc.install（DLC 的 depot 归本体，必须带 parentAppId）；
+   * 取消 → 删掉这个 DLC 自己的 lua。
+   */
+  const toggleDlcInstalled = async (rootAppId: string, dlc: LibItem, next: boolean) => {
+    if (dlcBusy.has(dlc.appId)) return
+    setDlcBusy((s) => new Set(s).add(dlc.appId))
+    try {
+      if (next) {
+        const r = await api.dlc.install(rootAppId, [dlc.appId])
+        if (r?.done?.length) {
+          message.success(`已入库 DLC「${dlc.name || dlc.appId}」`)
+        } else {
+          const why = r?.failed?.[0]?.error || '未能生成脚本'
+          message.warning(`DLC 入库失败：${why}`)
+        }
+      } else {
+        await api.library.remove(dlc.appId)
+        message.success(`已移除 DLC「${dlc.name || dlc.appId}」`)
+      }
+      await loadItems()
+      await useAppStore.getState().refreshEnv()
+    } catch (e: any) {
+      message.error(e?.message || (next ? 'DLC 入库失败' : 'DLC 移除失败'))
+    } finally {
+      setDlcBusy((s) => {
+        const n = new Set(s)
+        n.delete(dlc.appId)
+        return n
+      })
     }
   }
 
@@ -579,7 +614,13 @@ export default function LibraryPage() {
                 {g.dlcs.length > 0 && expanded ? (
                   <div className="sv-dlc-list">
                     {g.dlcs.map((d) => (
-                      <DlcRow key={d.appId} item={d} onOpen={(it) => openDetail(it.appId)} onRemove={removeItem} />
+                      <DlcRow
+                        key={d.appId}
+                        item={d}
+                        busy={dlcBusy.has(d.appId)}
+                        onOpen={(it) => openDetail(it.appId)}
+                        onToggle={(it, next) => toggleDlcInstalled(g.root.appId, it, next)}
+                      />
                     ))}
                   </div>
                 ) : null}

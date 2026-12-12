@@ -4,7 +4,7 @@
 
 技术栈：Electron 33 + React 18 + TypeScript + Ant Design 5 + Tailwind CSS + Zustand。
 
-当前版本：**1.3.0**（变更明细见 [CHANGELOG.md](./CHANGELOG.md)）
+当前版本：**1.5.0**（变更明细见 [CHANGELOG.md](./CHANGELOG.md)）
 
 ---
 

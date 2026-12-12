@@ -100,7 +100,9 @@ async function checkViaApi() {
     url: rel.html_url || '',
     notes: rel.body || '',
     publishedAt: rel.published_at || '',
-    asset: pkg ? { name: pkg.name, size: pkg.size, url: pkg.browser_download_url } : null,
+    asset: pkg
+      ? { name: pkg.name, size: pkg.size, url: pkg.browser_download_url, browserDownload: pkg.browser_download_url, id: pkg.id }
+      : null,
   }
   const hasUpdate = cmpVersion(latest, cur) > 0
   return { hasUpdate, ...lastRelease }
@@ -187,32 +189,112 @@ async function check({ silent = false } = {}) {
   }
 }
 
+/** 更新包暂存目录（下载解压后的新版本放这里，下次启动时覆盖自身） */
+function updateDir() {
+  const path = require('node:path')
+  const dir = path.join(require('./util').dataDir(), 'Cache', 'update')
+  try {
+    require('node:fs').mkdirSync(dir, { recursive: true })
+  } catch (_) {}
+  return dir
+}
+
 /**
- * 下载更新。
- * 默认策略是**打开下载页**：electron-updater 的自更新需要 resources/app-update.yml，
- * 而 --win dir 产物里没有这个文件；再加上它走 github.com（本机不通），
- * 所以直接让用户从 Release 页面拿包更稳。
- * 设了 STEAMVAULT_UPDATER=1 且确实打好安装包时，才走原来的自更新流程。
+ * 带进度回调的下载（net.rawRequest 没有进度）。
+ * 走 api.github.com 的 asset 端点，github.com 直链被墙。
+ */
+function downloadWithProgress(url, dest, onProgress) {
+  const http = require('node:http')
+  const https = require('node:https')
+  const fs = require('node:fs')
+  const path = require('node:path')
+  return new Promise((resolve, reject) => {
+    const mod = url.startsWith('http:') ? http : https
+    const req = mod.get(
+      url,
+      { headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' } },
+      (res) => {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+          res.resume()
+          return resolve(downloadWithProgress(res.headers.location, dest, onProgress))
+        }
+        if (res.statusCode !== 200) {
+          res.resume()
+          return reject(new Error('下载失败，HTTP ' + res.statusCode))
+        }
+        const total = parseInt(res.headers['content-length'] || '0', 10) || 0
+        let got = 0
+        fs.mkdirSync(path.dirname(dest), { recursive: true })
+        const out = fs.createWriteStream(dest)
+        res.on('data', (c) => {
+          got += c.length
+          if (typeof onProgress === 'function') onProgress(got, total)
+        })
+        res.pipe(out)
+        out.on('finish', () => {
+          out.close(() => resolve({ path: dest, size: got }))
+        })
+        out.on('error', reject)
+      }
+    )
+    req.setTimeout(30 * 60 * 1000, () => req.destroy(new Error('下载超时')))
+    req.on('error', reject)
+  })
+}
+
+/**
+ * 下载更新包并解压到暂存目录。
+ * 下完不立刻覆盖自己（Windows 锁着正在运行的 exe），而是下次启动时应用。
  */
 async function download() {
   if (!app.isPackaged) return { ok: false, error: '开发模式下不下载更新' }
 
-  if (!UPDATER_ENABLED) {
-    const url = (lastRelease && lastRelease.url) || REPO_URL + '/releases/latest'
-    try {
-      const { shell } = require('electron')
-      await shell.openExternal(url)
-      log('info', '已打开下载页：' + url)
-      emit({ downloading: false, message: '已打开下载页，下载后覆盖即可', openUrl: url })
-      return { ok: true, openUrl: url, via: 'browser' }
-    } catch (e) {
-      return { ok: false, error: e.message, openUrl: url }
-    }
-  }
   try {
-    emit({ downloading: true, percent: 0, message: '开始下载更新…' })
-    await updater.downloadUpdate()
-    return { ok: true }
+    if (!lastRelease || !lastRelease.asset) {
+      const r = await checkViaApi()
+      if (!r || !r.asset) throw new Error('没有找到可下载的更新包')
+    }
+    const asset = lastRelease.asset
+    const dir = updateDir()
+    const zipPath = require('node:path').join(dir, asset.name)
+
+    emit({ downloading: true, percent: 0, message: '开始下载更新…（国内网络较慢，也可以改用浏览器下载）' })
+    log('info', `下载更新包 ${asset.name}（${(asset.size / 1048576).toFixed(1)} MB）`)
+
+    // 走 API asset 端点：把 browser_download_url 换成 asset id 的 API 地址
+    const m = /\/releases\/assets\/(\d+)$/.exec(asset.url || '')
+    const apiUrl = m
+      ? `${REPO_API}/releases/assets/${m[1]}`
+      : `${REPO_API}/releases/assets/${asset.id || ''}`
+    await downloadWithProgress(apiUrl, zipPath, (got, total) => {
+      const pct = total ? Math.round((got / total) * 100) : 0
+      emit({ downloading: true, percent: pct, transferred: got, total })
+    })
+
+    // 解压到暂存目录
+    const AdmZip = require('adm-zip')
+    const target = require('node:path').join(dir, 'staged')
+    try {
+      require('node:fs').rmSync(target, { recursive: true, force: true })
+    } catch (_) {}
+    require('node:fs').mkdirSync(target, { recursive: true })
+    new AdmZip(zipPath).extractAllTo(target, true)
+
+    // 标记待应用
+    require('node:fs').writeFileSync(
+      require('node:path').join(dir, 'pending.json'),
+      JSON.stringify({ version: lastRelease.latest, staged: target, zip: zipPath, at: Date.now() })
+    )
+
+    emit({
+      downloading: false,
+      downloaded: true,
+      percent: 100,
+      version: lastRelease.latest,
+      message: '更新已下载，重启后自动应用',
+    })
+    log('info', `更新包已下载并解压：${lastRelease.latest}`)
+    return { ok: true, version: lastRelease.latest, staged: target, via: 'api' }
   } catch (e) {
     const msg = e && e.message ? e.message : String(e)
     log('warn', '下载更新失败：' + msg)
@@ -221,14 +303,44 @@ async function download() {
   }
 }
 
-/** 退出并安装 */
+/**
+ * 应用已下载的更新并重启。
+ * 不在当前进程里覆盖 exe（Windows 锁着），而是重启后由新进程在启动早期替换。
+ */
 function quitAndInstall() {
   try {
-    setImmediate(() => updater.quitAndInstall(false, true))
+    emit({ message: '正在重启以应用更新…' })
+    setTimeout(() => {
+      app.relaunch()
+      app.exit(0)
+    }, 300)
     return { ok: true }
   } catch (e) {
     return { ok: false, error: e.message }
   }
 }
 
-module.exports = { check, download, quitAndInstall, onChange, snapshot }
+/** 用浏览器下载更新包（软件内下载受国内带宽限制，浏览器往往更快） */
+function openBrowser() {
+  try {
+    const url =
+      (lastRelease && lastRelease.asset && lastRelease.asset.browserDownload) ||
+      (lastRelease && lastRelease.url) ||
+      REPO_URL + '/releases/latest'
+    const { shell } = require('electron')
+    shell.openExternal(url)
+    log('info', '已在浏览器打开下载页：' + url)
+    return { ok: true, url }
+  } catch (e) {
+    return { ok: false, error: e.message }
+  }
+}
+
+/** 应用已下载的更新（逻辑在 updateApply.js，便于单测） */
+function applyPendingUpdate(appDirOverride) {
+  const path = require('node:path')
+  const appDir = appDirOverride || path.dirname(app.getPath('exe'))
+  return require('./updateApply').applyPendingUpdate(appDir, updateDir(), (m) => log('info', m))
+}
+
+module.exports = { check, download, quitAndInstall, applyPendingUpdate, openBrowser, onChange, snapshot }

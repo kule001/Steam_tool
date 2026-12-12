@@ -83,6 +83,7 @@ const api = {
     check: (silent) => call('update:check', { silent }),
     download: () => call('update:download'),
     install: () => call('update:install'),
+    openBrowser: () => call('update:open-browser'),
     state: () => call('update:state'),
     /** 订阅更新状态（主进程推送），返回取消订阅函数 */
     onStatus: (cb) => {

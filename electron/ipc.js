@@ -455,6 +455,7 @@ function registerIpc(getWindow) {
   handle('update:check', async ({ silent }) => updater.check({ silent: !!silent }))
   handle('update:download', () => updater.download())
   handle('update:install', () => updater.quitAndInstall())
+  handle('update:open-browser', () => updater.openBrowser())
   handle('update:state', () => updater.snapshot())
 
   // ---------- 数据目录（默认 D 盘，可改并迁移文件） ----------

@@ -1,0 +1,76 @@
+'use strict'
+/**
+ * 应用已下载好的更新包：把暂存的新版本覆盖到程序目录。
+ *
+ * 为什么要独立成文件：这段逻辑要在**启动早期**执行（此时上一个进程已退出、
+ * exe 不再被 Windows 锁住，才能安全替换），而且要能被单独测试。
+ * 刻意不依赖 electron 的 app 对象，程序目录由调用方传入。
+ */
+const fs = require('node:fs')
+const path = require('node:path')
+
+/** 这些文件要替换（其余数据目录不动） */
+const REPLACE_PATTERNS = [/^SteamVault\.exe$/i, /^resources[\/\\]/i]
+
+/**
+ * @param {string} appDir   程序所在目录
+ * @param {string} updDir   更新暂存目录（含 pending.json 与 staged/）
+ * @param {(msg:string)=>void} log
+ */
+function applyPendingUpdate(appDir, updDir, log) {
+  const say = typeof log === 'function' ? log : () => {}
+  try {
+    const marker = path.join(updDir, 'pending.json')
+    if (!fs.existsSync(marker)) return { applied: false }
+    const info = JSON.parse(fs.readFileSync(marker, 'utf8'))
+    if (!info.staged || !fs.existsSync(info.staged)) {
+      fs.unlinkSync(marker)
+      return { applied: false }
+    }
+
+    const backup = path.join(appDir, '.old-version')
+    try {
+      fs.rmSync(backup, { recursive: true, force: true })
+      fs.mkdirSync(backup, { recursive: true })
+    } catch (_) {}
+
+    // 只收集要替换的文件
+    const files = []
+    const walk = (d, rel) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const abs = path.join(d, e.name)
+        const r = rel ? rel + path.sep + e.name : e.name
+        if (e.isDirectory()) walk(abs, r)
+        else if (REPLACE_PATTERNS.some((p) => p.test(r))) files.push({ abs, rel: r })
+      }
+    }
+    walk(info.staged, '')
+
+    let replaced = 0
+    for (const f of files) {
+      const dst = path.join(appDir, f.rel)
+      if (!dst.startsWith(appDir)) continue
+      try {
+        if (fs.existsSync(dst)) {
+          const bk = path.join(backup, f.rel)
+          fs.mkdirSync(path.dirname(bk), { recursive: true })
+          fs.copyFileSync(dst, bk)
+        }
+        fs.mkdirSync(path.dirname(dst), { recursive: true })
+        fs.copyFileSync(f.abs, dst)
+        replaced += 1
+      } catch (e) {
+        say(`更新替换失败 ${f.rel}：${e.message}`)
+      }
+    }
+
+    fs.unlinkSync(marker)
+    say(`已应用更新 ${info.version}：替换 ${replaced} 个文件（旧版本备份在 .old-version）`)
+    return { applied: true, version: info.version, replaced }
+  } catch (e) {
+    say('应用更新失败：' + e.message)
+    return { applied: false, error: e.message }
+  }
+}
+
+module.exports = { applyPendingUpdate, REPLACE_PATTERNS }

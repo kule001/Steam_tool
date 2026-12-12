@@ -224,6 +224,17 @@ app.whenReady().then(() => {
   app.setAppUserModelId('com.kou.steamvault')
   Menu.setApplicationMenu(null)
 
+  // 上次退出前下载好的更新：此时上一个进程已退出、exe 不再被锁，可以安全替换自身
+  try {
+    const updater = require('./core/updater')
+    const r = updater.applyPendingUpdate()
+    if (r && r.applied) {
+      log('info', `已应用下载好的更新 ${r.version}（替换 ${r.replaced} 个文件）`)
+    }
+  } catch (e) {
+    log('warn', '应用待安装更新失败：' + e.message)
+  }
+
   // 上次迁移留下的旧目录：此时旧进程已退出，直接删干净，不留残留
   try {
     const paths = require('./core/paths')

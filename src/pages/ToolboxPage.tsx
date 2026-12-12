@@ -64,11 +64,17 @@ export default function ToolboxPage() {
       } else if (r?.available) {
         modal.confirm({
           title: `发现新版本 ${r.version}`,
-          content: '是否立即下载？下载完成后重启即可完成更新。',
-          okText: '下载',
-          cancelText: '稍后',
+          content:
+            '两种方式任选：\n· 在软件内下载 —— 自动下载并解压，重启后自动替换（国内带宽较慢，约 25KB/s）\n· 用浏览器下载 —— 更快，下载完解压覆盖程序目录即可',
+          okText: '在软件内下载',
+          cancelText: '用浏览器下载',
           onOk: async () => {
             await api.update.download()
+          },
+          onCancel: async () => {
+            try {
+              await api.update.openBrowser()
+            } catch (_) {}
           },
         })
       } else if (!silent && r?.message) {

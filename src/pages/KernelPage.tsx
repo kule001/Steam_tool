@@ -549,8 +549,9 @@ export default function KernelPage() {
         {pattern ? (
           <>
             <div style={{ color: 'var(--dim)', fontSize: 12.5, marginBottom: 10, lineHeight: 1.7 }}>
-              Steam 每次更新都会让内核的签名偏移失效，表现为启动 Steam 弹
-              「signature file not found」。程序按 dll 里的真实特征码重新对齐，改前自动备份。
+              检测内核签名特征码能否在当前 Steam 的 dll 里命中。
+              若 Steam 更新后签名不再对应，会弹「signature file not found」——
+              这需要上游发布对应版本的签名，程序只检测、不会改写签名文件。
             </div>
             {(pattern.items || []).map((it) => (
               <div
@@ -588,13 +589,11 @@ export default function KernelPage() {
             ) : null}
             <Space wrap style={{ marginTop: 10 }}>
               <Button
-                type="primary"
-                icon={<SyncOutlined />}
+                icon={<ReloadOutlined />}
                 loading={busy === 'pattern'}
-                disabled={!pattern.fixable}
                 onClick={repairPattern}
               >
-                一键修复签名
+                重新检测
               </Button>
               <Button
                 icon={<ReloadOutlined />}

@@ -1,7 +1,7 @@
 {
   "name": "steamvault",
   "productName": "SteamVault",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "private": true,
   "description": "SteamVault 入库管家 - 基于 OpenSteamTool 的 Steam 库管理工具",
   "main": "electron/main.js",

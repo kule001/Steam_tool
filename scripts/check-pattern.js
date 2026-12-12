@@ -104,9 +104,13 @@ for (const e of entries) {
 }
 
 console.log(`\n能匹配到字节: ${matched}/${entries.length}`)
-console.log(`rva 也对得上: ${rvaOk}/${entries.length}`)
+console.log(`特征码命中: ${matched}/${entries.length}`)
 if (bad.length) {
   console.log('\n不一致的前几个:')
   bad.forEach((b) => console.log('  - ' + b))
 }
-console.log(rvaOk === entries.length ? '\n结论: 这份 TOML 与当前 DLL 完全匹配' : '\n结论: TOML 与当前 DLL 不匹配（需要对应新版本的签名）')
+console.log(
+  matched === entries.length
+    ? '\n结论: 特征码全部命中 —— 这份签名与当前 DLL 对应'
+    : '\n结论: 有 ' + (entries.length - matched) + ' 条特征码找不到 —— 当前 DLL 与这份签名不对应'
+)

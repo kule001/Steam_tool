@@ -207,8 +207,12 @@ function diagnoseOne(target, steamPath) {
     detail.push({ name: e.name, ok: false, exact: false, delta, actual: bestHit, want })
   }
 
-  const rvaOk = detail.filter((d) => d.ok && d.exact).length
+  // 有效判据只有一条：**特征字节串能不能在当前 dll 里搜到**。
+  // TOML 里的 rva 是虚拟地址（RVA = 虚拟地址 - 模块基址），
+  // 和文件偏移之间还差一个「节的 VirtualAddress - PointerToRawData」，
+  // 所以**不能拿文件偏移去改 rva**——之前那么干把正确的签名改坏了，Steam 直接崩溃。
   const matched = detail.filter((d) => d.ok || d.actual !== undefined).length
+  const rvaOk = matched
 
   // 众数偏移（只在需要平移时才用）
   let delta = 0
@@ -222,7 +226,7 @@ function diagnoseOne(target, steamPath) {
 
   const outliers = detail.filter((d) => d.ok === false && d.note).map((d) => `${d.name}: ${d.note}`)
 
-  if (rvaOk === entries.length) {
+  if (matched === entries.length) {
     return {
       ...base,
       dllPath,
@@ -234,7 +238,7 @@ function diagnoseOne(target, steamPath) {
       matched,
       rvaOk,
       status: 'ok',
-      message: `签名全部匹配（${rvaOk}/${entries.length}）`,
+      message: `签名特征码全部命中（${matched}/${entries.length}），与当前 Steam 匹配`,
     }
   }
 
@@ -254,9 +258,7 @@ function diagnoseOne(target, steamPath) {
     outliers,
     status: 'stale',
     message:
-      delta && deltaVotes
-        ? `签名失效：${rvaOk}/${entries.length} 对得上，整体偏移 ${sign(delta)}（${deltaVotes} 条一致）→ 可一键修复`
-        : `签名失效：${rvaOk}/${entries.length} 对得上，且偏移不统一 → 建议从上游同步`,
+      `签名特征码只命中 ${matched}/${entries.length} 条 —— 当前 Steam 版本与这份签名不对应，需要上游出新版本签名`,
   }
 }
 
@@ -295,74 +297,29 @@ function diagnose(steamPath) {
   }
 }
 
-/** 修一份 TOML：整体平移 rva + 单独对齐那些唯一匹配的条目 */
-function repairOne(item) {
-  if (!item || item.status !== 'stale' || !item.tomlPath) return { ok: false, message: '不需要修复' }
-  const dll = fs.readFileSync(item.dllPath)
-  const raw = fs.readFileSync(item.tomlPath, 'utf8')
-  const entries = parseToml(raw)
-
-  // 先算出每条的真实偏移；唯一匹配的直接对齐，其余按众数平移
-  const perEntry = new Map()
-  for (const e of entries) {
-    const hits = findAll(dll, toPattern(e.sig))
-    if (!hits.length) continue
-    const want = parseInt(e.rva, 16)
-    if (hits.includes(want)) continue
-    perEntry.set(e.name, { hits, want })
-  }
-
-  const delta = item.delta || 0
-  const changed = []
-  // 逐条替换 rva（按 name 定位，避免同名 hash 冲突）
-  let out = raw
-  for (const e of entries) {
-    const info = perEntry.get(e.name)
-    if (!info) continue
-    let target
-    if (info.hits.length === 1) {
-      // 唯一匹配 → 直接用它（这条往往是原本就写偏的，不是平移）
-      target = info.hits[0]
-    } else {
-      // 多个匹配 → 取最接近「原值 + delta」的那个
-      const want = info.want + delta
-      target = info.hits.reduce((best, h) => (Math.abs(h - want) < Math.abs(best - want) ? h : best), info.hits[0])
-    }
-    const hex = target.toString(16).toUpperCase()
-    const re = new RegExp(`(name = "${e.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?rva = ")0x[0-9A-Fa-f]+(")`)
-    const before = out
-    out = out.replace(re, `$10x${hex}$2`)
-    if (out !== before) changed.push(`${e.name} → 0x${hex}`)
-  }
-
-  if (!changed.length) return { ok: false, message: '没找到可修正的条目' }
-
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')
-  const bak = `${item.tomlPath}.bak-${stamp}`
-  fs.copyFileSync(item.tomlPath, bak)
-  fs.writeFileSync(item.tomlPath, out, 'utf8')
-  log('info', `签名修复 ${item.key}：修正 ${changed.length} 条，备份 ${path.basename(bak)}`)
-
-  return { ok: true, changed: changed.length, backup: bak, message: `已修正 ${changed.length} 条 rva` }
-}
-
 /**
- * 一键修复全部失效的签名
- * @param {string} steamPath
+ * 一键修复：**已停用**。
+ *
+ * 之前这里会把 TOML 里的 rva 整体平移，理由是「sig 搜到的位置和写的 rva 差一个常数」。
+ * 那是错的：TOML 的 rva 是**虚拟地址**（RVA），我搜到的是**文件偏移**，
+ * 两者之间还差一个「节的 VirtualAddress − PointerToRawData」（本机实测 0xC00）。
+ * 把 rva 改成文件偏移 = 把本来正确的签名改成错的 → hook 跳到错误地址 → Steam 启动即崩。
+ *
+ * 现在只做检测，绝不改写签名文件；签名不对应时由上游（steam-monitor 仓库）出新版。
  */
 function repair(steamPath) {
   const before = diagnose(steamPath)
-  const results = []
-  for (const item of before.items) {
-    if (item.status !== 'stale') continue
-    try {
-      results.push({ key: item.key, ...repairOne(item) })
-    } catch (e) {
-      results.push({ key: item.key, ok: false, message: e.message })
-    }
+  log('warn', '自动修复签名已停用（改写 rva 会破坏签名导致 Steam 崩溃），仅做检测')
+  return {
+    before,
+    after: before,
+    okAll: before.okAll,
+    results: [],
+    disabled: true,
+    message:
+      before.okAll
+        ? '签名正常，无需处理'
+        : '签名与当前 Steam 版本不对应，需等上游发布对应版本的签名（程序不会改写签名文件）',
   }
-  const after = diagnose(steamPath)
-  return { before, after, results, okAll: after.okAll }
 }
-
 module.exports = { diagnose, repair, patternRoot, TARGETS }

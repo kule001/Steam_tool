@@ -357,7 +357,7 @@ export interface SteamVaultApi {
   }
   browse: {
     /** 翻页浏览全部游戏（本地名称索引，按名称排序） */
-    list(offset?: number, limit?: number, letter?: string): Promise<{
+    list(offset?: number, limit?: number, letter?: string, hideDlc?: boolean): Promise<{
       items: Array<{ appId: string; name: string }>
       total: number
       offset: number

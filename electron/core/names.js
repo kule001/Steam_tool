@@ -26,6 +26,27 @@ function isDlcOrDerivative(name) {
   return DLC_OR_DERIVATIVE.test(String(name || ''))
 }
 
+/**
+ * 「疑似某个已知游戏的衍生条目」——针对「月圆之夜-红爪套」「魔法工艺-机械之城」这类
+ * 名字里没有任何 DLC 关键词、但其实是 DLC 的条目。
+ *
+ * 判据：名字形如「A-B」/「A：B」/「A — B」，且 A 本身是索引里存在的游戏名。
+ * 实测这种规则能抓住上面那几个，又不会误伤「极限战场(EC:C REDLINE)」这类本体。
+ *
+ * @param {string} name 待判断的名字
+ * @param {Set<string>} knownNames 规范化后的已存在游戏名集合
+ */
+function isChildOfKnownGame(name, knownNames) {
+  if (!knownNames || !knownNames.size) return false
+  const n = String(name || '')
+  // 只在「短名 + 分隔符 + 后缀」的形态上判断，避免把带冒号的正常标题误伤
+  const m = /^(.{2,40}?)s*[-—–:：]s*(.{1,60})$/.exec(n)
+  if (!m) return false
+  const parent = normName(m[1])
+  if (!parent || parent.length < 2) return false
+  return knownNames.has(parent)
+}
+
 /** 名字开头不是字母/数字/汉字的（`_dive`、`《xxx》` 之类）—— 排序时扔到最后 */
 function isJunkName(name) {
   return !/^[a-z0-9一-龥]/i.test(String(name || '').trim())
@@ -40,4 +61,4 @@ function nameKey(name) {
   return '·'
 }
 
-module.exports = { normName, isDlcOrDerivative, isJunkName, nameKey, DLC_OR_DERIVATIVE }
+module.exports = { normName, isDlcOrDerivative, isChildOfKnownGame, isJunkName, nameKey, DLC_OR_DERIVATIVE }

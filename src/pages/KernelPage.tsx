@@ -587,7 +587,7 @@ export default function KernelPage() {
                 {pattern.items.find((x) => x.status === 'stale')?.message}
               </div>
             ) : null}
-            <Space wrap style={{ marginTop: 10 }}>
+            <div style={{ marginTop: 10 }}>
               <Button
                 icon={<ReloadOutlined />}
                 loading={busy === 'pattern'}
@@ -595,19 +595,7 @@ export default function KernelPage() {
               >
                 重新检测
               </Button>
-              <Button
-                icon={<ReloadOutlined />}
-                onClick={async () => {
-                  try {
-                    setPattern(await api.kernel.patternStatus())
-                  } catch (e: any) {
-                    message.error(e?.message || '检测失败')
-                  }
-                }}
-              >
-                重新检测
-              </Button>
-            </Space>
+            </div>
             <div style={{ color: 'var(--dim)', fontSize: 11.5, marginTop: 8 }}>
               修复后要完全退出 Steam 再启动（关窗口不够，需退出托盘）。
             </div>

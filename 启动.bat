@@ -17,11 +17,16 @@ set ELECTRON_RUN_AS_NODE=
 cd /d "%~dp0"
 
 set SYS=%SystemRoot%\System32
-rem å×îUßpnîU¾nØ¤ D Ø	HûèŒh
+rem å×îUßpnîU¾nØ¤ D ?	HûèŒh
 set MLOG=%APPDATA%\SteamVault\steamvault.log
 for /f "tokens=2,*" %%a in ('reg query "HKCU\Software\SteamVault" /v DataDir 2^>nul ^| findstr REG_SZ') do set "MLOG=%%b\steamvault.log"
 set FLAGS=--no-sandbox --disable-gpu
 
+rem ---------- 0.5 ÐÞÕýÍêÕûÐÔ±êÇ© ----------
+rem electron ·¢ÐÐ°ü¼Ì³ÐÁËÏÂÔØ±ê¼Ç£¬exe »á±»´òÉÏ¡¸µÍÍêÕûÐÔ¡¹±êÇ©£¬
+rem Windows ¹æ¶¨´ÓµÍÍêÕûÐÔÎÄ¼þÆô¶¯µÄ½ø³ÌÒ»¶¨ÊÇµÍÍêÕûÐÔÁîÅÆ ¡ª¡ª ¼´Ê¹¹ÜÀíÔ±Ë«»÷£¬
+rem Ò²»áÐ´²»ÁË Steam Ä¿Â¼£¨EPERM: operation not permitted£©¡£ÕâÀïÌáÉý»ØÖÐµÈÍêÕûÐÔ¡£
+node scripts\fix-integrity.js app 2>nul
 rem ---------- 0. ÒÑÔÚÔËÐÐ¾Í±ðÔÙ¿ª ----------
 "%SYS%\tasklist.exe" /fi "imagename eq SteamVault.exe" /nh 2>nul | "%SYS%\findstr.exe" /i "SteamVault.exe" >nul && (
   echo [ÌáÊ¾] SteamVault ÒÑ¾­ÔÚÔËÐÐ£¬Çëµ½ÈÎÎñÀ¸²é¿´´°¿Ú¡£

@@ -59,9 +59,21 @@ if (!note) {
   process.exit(1)
 }
 
-// 1) package.json
+// 1) package.json（写前留底，写后校验，异常自动回滚）
+const backup = fs.readFileSync(pkgFile, 'utf8')
 pkg.version = next
 writeJson(pkgFile, pkg)
+
+try {
+  const check = readJson(pkgFile)
+  if (!check.scripts || !check.name || !check.dependencies) {
+    throw new Error('写入后校验失败：scripts/name/dependencies 有缺失')
+  }
+} catch (e) {
+  fs.writeFileSync(pkgFile, backup, 'utf8')
+  console.error('❌ package.json 写入校验失败，已回滚：' + e.message)
+  process.exit(1)
+}
 
 // 2) package-lock.json（根包与 lock 自身两处）
 try {

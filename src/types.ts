@@ -177,6 +177,7 @@ export interface EnvInfo {
   luaDir: string
   luaDirExists: boolean
   luaCount: number
+    luaWritable?: boolean
   tomlPath: string
   tomlExists: boolean
   settings: Settings

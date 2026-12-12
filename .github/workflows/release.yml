@@ -62,6 +62,18 @@ jobs:
           # 私有仓库的客户端更新需要只读令牌；公开仓库可留空
           GH_UPDATE_TOKEN: ${{ secrets.GH_UPDATE_TOKEN }}
 
+      - name: 修正产物完整性标签
+        shell: pwsh
+        run: |
+          # npm 下来的 electron 发行包带着「低完整性」标签，
+          # 从低完整性文件启动的进程一定是低完整性令牌 → 写不了 Steam 目录（EPERM）。
+          # 必须在发布前把标签提升回中等，否则装完的用户一样会踩坑。
+          node scripts/fix-integrity.js release/win-unpacked
+          Get-ChildItem release -Filter *.exe | ForEach-Object {
+            icacls $_.FullName /setintegritylevel M | Out-Null
+          }
+          Write-Host '完整性标签已修正 ✓'
+
       - name: 产物校验
         shell: pwsh
         run: |

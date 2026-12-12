@@ -334,9 +334,31 @@ export default function KernelPage() {
           <div className="sv-stat-value">
             {env?.luaCount ?? 0}
             <small>个</small>
+            {env?.exists && env?.luaWritable === false ? (
+              <small style={{ color: 'var(--err)' }}>不可写</small>
+            ) : null}
           </div>
         </div>
       </div>
+
+      {env?.exists && env?.luaWritable === false && (
+        <Alert
+          style={{ marginBottom: 16 }}
+          type="error"
+          showIcon
+          message="无法写入 Steam 的 lua 目录，入库会失败"
+          description={
+            <div>
+              当前进程能读取 <span className="sv-mono">{env?.luaDir}</span>，但没有写入权限，
+              点「入库」会报 <span className="sv-mono">EPERM: operation not permitted</span>。
+              <br />
+              常见原因：程序以管理员运行、但 Steam 正以普通权限占用该目录；或当前进程的权限级别过低（受限令牌）。
+              <br />
+              解决办法：先在下面「结束进程」里结束 Steam，再重新运行本程序；仍然不行就用「右键 → 以管理员身份运行」启动本程序。
+            </div>
+          }
+        />
+      )}
 
       {env?.elevated && (
         <Alert

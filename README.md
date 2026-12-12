@@ -4,7 +4,7 @@
 
 技术栈：Electron 33 + React 18 + TypeScript + Ant Design 5 + Tailwind CSS + Zustand。
 
-当前版本：**1.2.1**（变更明细见 [CHANGELOG.md](./CHANGELOG.md)）
+当前版本：**1.2.2**（变更明细见 [CHANGELOG.md](./CHANGELOG.md)）
 
 ---
 
@@ -180,6 +180,12 @@ Steam 客户端**不允许以管理员身份运行**：管理员令牌下它对�
 程序已内置处理——检测到自己以管理员运行时，会用 `runas /trustlevel:0x20000`（基本用户信任级别）
 经临时 bat 包装器把 Steam 降权启动，参数（如 `-onlinefix`）会原样带上。
 若仍遇到，先结束 `steam.exe` 与 `steamwebhelper.exe` 再启动（两个实例抢安装目录锁也会触发同样的报错）。
+
+
+**入库报 EPERM（operation not permitted）**
+electron 的 npm 发行包继承了下载标记，exe 会被打上「低完整性」标签；Windows 规定从低完整性文件启动的进程一定是低完整性令牌，
+于是**能读不能写** Steam 目录（目录 ACL 看起来完全正常）。程序已内置修复：启动与打包时自动把完整性标签提升回「中等」。
+若仍遇到，先结束 `steam.exe` 与 `steamwebhelper.exe`，再用「右键 → 以管理员身份运行」启动本程序。
 
 **覆盖 DLL 失败 / 提示文件占用**
 Steam 正在运行会锁住已加载的 DLL。先「结束进程」→ 安装 → 再启动。

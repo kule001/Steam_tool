@@ -141,6 +141,18 @@ function kernelStatus(steamPath) {
 
   const tomlPath = path.join(steamPath, 'opensteamtool.toml')
 
+  // 能不能往 lua 目录里写脚本：进程完整性级别太低时会出现「读得到、写不了」
+  let luaWritable = false
+  try {
+    fs.mkdirSync(luaDir, { recursive: true })
+    const probe = path.join(luaDir, `.sv-probe-${process.pid}`)
+    fs.writeFileSync(probe, 'ok')
+    fs.unlinkSync(probe)
+    luaWritable = true
+  } catch (_) {
+    luaWritable = false
+  }
+
   return {
     steamPath,
     steamExe: path.join(steamPath, 'steam.exe'),
@@ -154,6 +166,7 @@ function kernelStatus(steamPath) {
     luaDir,
     luaDirExists: fs.existsSync(luaDir),
     luaCount,
+    luaWritable,
     tomlPath,
     tomlExists: fs.existsSync(tomlPath),
   }

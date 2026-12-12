@@ -16,6 +16,8 @@ if not exist "node_modules\electron" (
   call npm install --no-audit --no-fund
 )
 
+echo [2/3] 修正产物完整性标签 ...
+call node scripts\fix-integrity.js portable-tmp\win-unpacked
 echo [2/2] 正在打包免安装版到 portable\ ...
 call npm run build
 call npx electron-builder --win dir --x64 -c.directories.output=portable-tmp

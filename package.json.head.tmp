@@ -1,0 +1,44 @@
+{
+  "name": "steamvault",
+  "productName": "SteamVault",
+  "version": "1.2.1",
+  "private": true,
+  "description": "SteamVault 入库管家 - 基于 OpenSteamTool 的 Steam 库管理工具",
+  "main": "electron/main.js",
+  "author": "Kou",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "dev:app": "node scripts/dev-electron.js",
+    "build": "vite build",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/selftest.js && node scripts/selftest-ipc.js && node scripts/test-concurrent-write.js && node scripts/test-stfile.js && node scripts/test-newcore.js && node scripts/test-online-source.js",
+    "dist": "npm run build && electron-builder --win nsis",
+    "pack": "npm run build && electron-builder --win dir",
+    "version": "node scripts/bump-version.js",
+    "release": "node scripts/bump-version.js && npm run build && electron-builder --win dir"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.17",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "electron": "^33.3.1",
+    "electron-builder": "^25.1.8",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "@ant-design/icons": "^5.5.2",
+    "antd": "^5.22.5",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.2"
+  }
+}

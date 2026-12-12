@@ -224,6 +224,41 @@ function isInside(parent, child) {
   return c === p ? false : c.startsWith(p.endsWith(path.sep) ? p : p + path.sep)
 }
 
+/**
+ * 把文件写入失败翻译成人能看懂的提示。
+ *
+ * EPERM / EACCES 有两个常见来源，提示要分开说：
+ *   ① 进程完整性级别太低（低完整性令牌写不了 Steam 目录）→ 现象是「能读不能写」
+ *   ② 目录本身没有写权限 → 需要管理员
+ * 两种都用同一句话兜住，并给出可执行的下一步。
+ */
+function writeErrorText(e, target) {
+  const code = (e && e.code) || ''
+  if (code === 'EPERM' || code === 'EACCES' || code === 'EROFS') {
+    return `没有权限写入 ${target || '目标文件'}。` +
+      '常见原因：① 本程序以管理员身份运行但 Steam 目录由普通权限进程占用；' +
+      '② 当前进程的权限级别过低（受限/低完整性），读得到但写不了。' +
+      '解决办法：关掉本程序，用「右键 → 以管理员身份运行」重新启动；' +
+      '若仍不行，确认 Steam 已完全退出（任务管理器里结束 steam.exe 与 steamwebhelper.exe）后再试。'
+  }
+  if (code === 'ENOENT') return `目标目录不存在：${target || ''}`
+  if (code === 'EBUSY') return `文件正被其他程序占用，稍后重试：${target || ''}`
+  return (e && e.message) || String(e)
+}
+
+/** 写文件，失败时抛带人话的 Error */
+function writeFileSafe(target, data, encoding) {
+  try {
+    fs.writeFileSync(target, data, encoding)
+    return true
+  } catch (e) {
+    const err = new Error(writeErrorText(e, target))
+    err.code = e.code
+    err.cause = e
+    throw err
+  }
+}
+
 function humanSize(bytes) {
   const n = Number(bytes) || 0
   if (n < 1024) return n + ' B'
@@ -247,4 +282,7 @@ module.exports = {
   sha256,
   isInside,
   humanSize,
+  writableDir,
+  writeErrorText,
+  writeFileSafe,
 }

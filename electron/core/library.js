@@ -5,7 +5,7 @@
  */
 const fs = require('node:fs')
 const path = require('node:path')
-const { dataDir, readJson, writeJson, log, isInside } = require('./util')
+const { dataDir, readJson, writeJson, log, isInside, writeFileSafe } = require('./util')
 const luaCore = require('./lua')
 const stfile = require('./stfile')
 const manifestRec = require('./manifestRec')
@@ -196,7 +196,7 @@ function saveEntry(entry, steamPath, options = {}) {
   }
 
   const text = luaCore.generateLua(entry)
-  fs.writeFileSync(target, text, 'utf8')
+  writeFileSafe(target, text, 'utf8')
   log('info', `已写入 ${target}（${Buffer.byteLength(text, 'utf8')} 字节）`)
 
   const parsed = luaCore.parseLua(text, fileName)
@@ -259,7 +259,7 @@ function importLuaText(text, fileName, steamPath) {
   const target = path.join(luaDir, `${parsed.appId}.lua`)
   if (!isInside(luaDir, target)) throw new Error('目标路径越界')
   fs.mkdirSync(luaDir, { recursive: true })
-  fs.writeFileSync(target, text, 'utf8')
+  writeFileSafe(target, text, 'utf8')
   log('info', `导入 ${fileName} → ${target}`)
 
   const idx = readIndex()

@@ -84,6 +84,8 @@ export interface UpdateState {
   percent?: number
   transferred?: number
   total?: number
+  /** 实时下载速度（字节/秒） */
+  speed?: number
   error?: string
   message?: string
   dev?: boolean

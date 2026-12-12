@@ -8,6 +8,26 @@ export function formatBytes(n: number): string {
   return `${(v / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
+/** 网速：字节/秒 → 「1.2 MB/s」 */
+export function formatSpeed(bytesPerSec: number): string {
+  const v = Number(bytesPerSec) || 0
+  if (v < 1024) return `${v.toFixed(0)} B/s`
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB/s`
+  return `${(v / 1024 / 1024).toFixed(2)} MB/s`
+}
+
+/** 剩余时间：剩余字节 / 速度 → 「3 分 12 秒」 */
+export function formatEta(remainBytes: number, bytesPerSec: number): string {
+  if (!bytesPerSec || bytesPerSec <= 0) return '—'
+  const sec = Math.max(0, Math.round(remainBytes / bytesPerSec))
+  if (sec < 60) return sec + ' 秒'
+  const m = Math.floor(sec / 60)
+  const s2 = sec % 60
+  if (m < 60) return m + ' 分 ' + s2 + ' 秒'
+  const h = Math.floor(m / 60)
+  return h + ' 时 ' + (m % 60) + ' 分'
+}
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 export function formatTime(ms: number): string {

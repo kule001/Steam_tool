@@ -15,6 +15,7 @@ try {
   autoUpdater = {}
 }
 const { app } = require('electron')
+const { rawRequest } = require('./net')
 const { log } = require('./util')
 
 const updater = autoUpdater
@@ -224,11 +225,22 @@ function downloadWithProgress(url, dest, onProgress) {
         }
         const total = parseInt(res.headers['content-length'] || '0', 10) || 0
         let got = 0
+        // 网速按「每 400ms 采样一次」算，避免每个 chunk 都算导致数字乱跳
+        let lastT = Date.now()
+        let lastGot = 0
+        let speed = 0
         fs.mkdirSync(path.dirname(dest), { recursive: true })
         const out = fs.createWriteStream(dest)
         res.on('data', (c) => {
           got += c.length
-          if (typeof onProgress === 'function') onProgress(got, total)
+          const now = Date.now()
+          const dt = now - lastT
+          if (dt >= 400) {
+            speed = Math.round(((got - lastGot) / dt) * 1000)
+            lastT = now
+            lastGot = got
+          }
+          if (typeof onProgress === 'function') onProgress(got, total, speed)
         })
         res.pipe(out)
         out.on('finish', () => {
@@ -249,6 +261,24 @@ function downloadWithProgress(url, dest, onProgress) {
 async function download() {
   if (!app.isPackaged) return { ok: false, error: '开发模式下不下载更新' }
 
+  // 先看能不能走增量：只下载变化的文件（实测 271MB 产物 → 3.6MB）
+  try {
+    emit({ downloading: true, percent: 0, message: '检查增量更新…' })
+    const tryPatchRoute = require('./patchRoute').createPatchRoute({
+      repoApi: REPO_API,
+      rawRequest,
+      downloadWithProgress,
+      updateDir,
+      emit,
+      log,
+      version: app.getVersion(),
+    })
+    const inc = await tryPatchRoute()
+    if (inc) return inc
+  } catch (e) {
+    log('warn', '增量更新失败，回退全量：' + (e && e.message))
+  }
+
   try {
     if (!lastRelease || !lastRelease.asset) {
       const r = await checkViaApi()
@@ -266,9 +296,16 @@ async function download() {
     const apiUrl = m
       ? `${REPO_API}/releases/assets/${m[1]}`
       : `${REPO_API}/releases/assets/${asset.id || ''}`
-    await downloadWithProgress(apiUrl, zipPath, (got, total) => {
+    await downloadWithProgress(apiUrl, zipPath, (got, total, speed) => {
       const pct = total ? Math.round((got / total) * 100) : 0
-      emit({ downloading: true, percent: pct, transferred: got, total })
+      emit({
+        downloading: true,
+        percent: pct,
+        transferred: got,
+        total,
+        speed: speed || 0,
+        message: `正在下载 ${(got / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`,
+      })
     })
 
     // 解压到暂存目录

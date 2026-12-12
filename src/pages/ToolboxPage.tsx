@@ -13,7 +13,7 @@ import {
 } from '@ant-design/icons'
 import { useAppStore } from '../store/appStore'
 import { api, isElectron } from '../lib/bridge'
-import { formatBytes, formatDateTime } from '../lib/format'
+import { formatBytes, formatDateTime, formatEta, formatSpeed } from '../lib/format'
 import type { ManifestResult, StorageUsage, DataDirInfo, UpdateState } from '../types'
 
 type KeyDbStatus = {
@@ -467,7 +467,32 @@ export default function ToolboxPage() {
         </Space>
         {upd.downloading && (
           <div style={{ marginTop: 10 }}>
-            <Progress percent={upd.percent || 0} size="small" />
+            <Progress
+              percent={upd.percent || 0}
+              size="small"
+              status="active"
+              strokeColor={{ from: '#3b82f6', to: '#22d3ee' }}
+            />
+            <div
+              style={{
+                display: 'flex',
+                gap: 14,
+                flexWrap: 'wrap',
+                marginTop: 6,
+                fontSize: 12.5,
+                color: 'var(--dim)',
+              }}
+            >
+              <span>
+                {formatBytes(upd.transferred || 0)} / {formatBytes(upd.total || 0)}
+              </span>
+              <span style={{ color: 'var(--accent, #5cb3ff)' }}>
+                {upd.speed ? formatSpeed(upd.speed) : '—'}
+              </span>
+              {upd.speed && upd.total && upd.transferred != null && upd.total > upd.transferred ? (
+                <span>剩余 {formatEta(upd.total - upd.transferred, upd.speed)}</span>
+              ) : null}
+            </div>
           </div>
         )}
         <div className="sv-hint" style={{ marginTop: 8 }}>

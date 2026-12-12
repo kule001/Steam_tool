@@ -16,6 +16,10 @@ files:
   # 前端依赖（antd / react / zustand …）已在 devDependencies，由 vite 打进 dist/assets
 asar: true
 
+# 打包后翻转 fuses：关掉 asar 完整性校验（见 scripts/after-pack.js）
+afterPack: ./scripts/after-pack.js
+
+
 # ---------------- 自动更新 ----------------
 publish:
   provider: github

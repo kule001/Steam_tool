@@ -66,7 +66,21 @@ function applyPendingUpdate(appDir, updDir, log) {
 
     fs.unlinkSync(marker)
     say(`已应用更新 ${info.version}：替换 ${replaced} 个文件（旧版本备份在 .old-version）`)
-    return { applied: true, version: info.version, replaced }
+
+    // 增量更新：先把下载好的文件放到位，再对「大小没变、只有少量字节变化」的文件打补丁
+    // （典型是 exe 里嵌的构建信息；asar 完整性已关闭，所以 exe 不必动也能跑）
+    let patchResult = { applied: 0, skipped: 0 }
+    try {
+      const { applyBinaryPatches } = require('./patch')
+      patchResult = applyBinaryPatches(appDir, info.staged, say)
+      if (patchResult.applied) {
+        say(`已应用二进制补丁 ${patchResult.applied} 处${patchResult.skipped ? `（跳过 ${patchResult.skipped}）` : ''}`)
+      }
+    } catch (e) {
+      say('应用二进制补丁失败：' + e.message)
+    }
+
+    return { applied: true, version: info.version, replaced, patches: patchResult.applied }
   } catch (e) {
     say('应用更新失败：' + e.message)
     return { applied: false, error: e.message }

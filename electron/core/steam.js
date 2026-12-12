@@ -280,6 +280,38 @@ async function installKernelFromRelease(steamPath, mirrorBase) {
     fs.mkdirSync(tmpDir, { recursive: true })
   } catch (_) {}
 
+  // 降级保护：记下当前内核版本，装完如果发现装的是更旧的版本（降级），
+  // 立刻用备份恢复原文件并报错。
+  //
+  // 为什么必须有：GitHub 上 OpenSteamTool 的 latest 是 1.4.8，比很多用户正在用的 1.5.6 还旧。
+  // 盲目装 latest = 降级，旧内核和当前 Steam 不兼容 → **Steam 直接起不来**
+  // （实测：OpenSteamTool.dll 从 2,850,816 字节被换成 1,446,400 字节的 1.4.8，
+  //  内核日志在卸载 lua 那一刻就断了，Steam 启动时内核根本没起来，pipe 写入失败）。
+  const currentDll = path.join(steamPath, 'OpenSteamTool.dll')
+  const currentVer = readDllVersion(currentDll)
+  if (currentVer) log('info', `当前内核版本 ${currentVer}（装完若发现降级会自动回滚）`)
+
+  const guardDowngrade = () => {
+    if (!currentVer) return false
+    const newVer = readDllVersion(currentDll)
+    if (!newVer) return false
+    if (cmpVersion(newVer, currentVer) >= 0) return false
+    log('warn', `装到的是 ${newVer}，比你原来的 ${currentVer} 还旧 —— 这是降级，会让 Steam 起不来`)
+    const bk = findUsableBackup(steamPath)
+    if (bk) {
+      try {
+        for (const f of KERNEL_FILES) {
+          const src = path.join(bk, f.name)
+          if (fs.existsSync(src)) fs.copyFileSync(src, path.join(steamPath, f.name))
+        }
+        log('info', `已用备份恢复内核 ${currentVer}`)
+      } catch (e) {
+        log('warn', '自动恢复失败：' + e.message)
+      }
+    }
+    return true
+  }
+
   // ① 从我们自己的 Release 下载**完整内核包**（含 opensteamtool.toml + 签名/IPC 配置）
   //    这是「一键装好」的正确来源：官方 Release.zip 只有 3 个 DLL，缺配置会弹三个窗
   //    用户要求：只从网上取正确的内核，不再从本地备份还原
@@ -288,10 +320,14 @@ async function installKernelFromRelease(steamPath, mirrorBase) {
     const bundled = await downloadBundledKernel(tmpDir)
     if (bundled) {
       const result = installKernelFromZip(steamPath, bundled.path)
+      if (guardDowngrade()) {
+        throw new Error(`内核被降级到 ${readDllVersion(currentDll)}（你原来的 ${currentVer} 更高），已回滚，请手动升级内核`)
+      }
       return Object.assign({ tag: bundled.tag || '', asset: bundled.name, zip: bundled.path, source: 'bundled' }, result)
     }
     log('warn', '没找到完整内核包，回退到 OpenSteamTool 官方 Release')
   } catch (e) {
+    if (/降级/.test(e.message || '')) throw e
     log('warn', '完整内核包安装失败：' + e.message)
   }
 

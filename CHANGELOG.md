@@ -215,3 +215,12 @@
 ## 1.15.14 · 2026-12-12
 
 - 取消本体入库时连带移除它下面的 DLC：库卡片、批量移除、详情抽屉三个入口都支持，确认框会列出将连带移除的 DLC
+## 1.15.15 · 2026-12-12
+
+- 修复 DLC 拿不到自己的 depot：steamcmd 返回的 depots 里，DLC 的内容 depot id 就等于它自己的 appid（带 dlcappid/optionaldlc 标记），而 steamcmd.js 里 '主 appid 不是 depot' 的判断把它整个过滤掉了，导致 DLC 只能写出一行 addappid、manifest 的 InstalledDepots 为空、游戏里没有 DLC 内容
+## 1.15.16 · 2026-12-12
+
+- 修复 DLC 入库把主游戏 depot 挂到 DLC 上导致 Steam 启动崩溃：内核把 addappid(depotId) 理解为 depot 归属该 appid，同一 depot 被本体与多个 DLC 共用会造成归属冲突、内核构建 depot 依赖时干崩 steamclient；改为只用 DLC 自己的 depot，并在写入前扫描 config/lua 做 depot 归属冲突校验
+## 1.15.17 · 2026-12-12
+
+- 修复一键安装内核会降级导致 Steam 起不来：我们的 Release 没有 OpenSteamTool-*-full.zip，downloadBundledKernel 返回 null 就回退到官方 latest(1.4.8)，把用户手上的 1.5.6 换成更旧的 1.4.8，内核在 Steam 启动时根本起不来（实测 dll 从 2,850,816 换成 1,446,400 字节）。现在装前记录当前版本，装后若发现降级自动用备份回滚并报错

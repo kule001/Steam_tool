@@ -51,7 +51,7 @@ async function build(appId, opts = {}) {
   const depots = []
   for (const d of info.depots) {
     const key = keys[d.id] || ''
-    depots.push({ id: d.id, gid: d.gid, size: d.size || d.maxSize || 0, key: !!key })
+    depots.push({ id: d.id, gid: d.gid, size: d.size || d.maxSize || 0, key: !!key, keyText: key || '' })
     if (key) {
       lines.push(`addappid(${d.id}, 0, "${key}")`)
       withKeys += 1

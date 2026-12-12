@@ -34,7 +34,16 @@ async function appInfo(appId) {
   for (const [depotId, v] of Object.entries(root.depots || {})) {
     // baselanguages / branches / hasdepotsindlc 这类是元数据字段，不是 depot
     if (!/^\d{1,20}$/.test(depotId)) continue
-    if (String(depotId) === id) continue // 主 appid 不是 depot
+    if (String(depotId) === id) {
+      // 「主 appid 不是 depot」这条规则只对本体成立。
+      // DLC 的内容 depot **id 恰好等于它自己的 appid**（depot 条目里带 dlcappid /
+      // config.optionaldlc 标记），把它当占位过滤掉，就等于把 DLC 的内容 depot 整个丢了
+      // —— 表现为 DLC 能入库但游戏里没有内容。
+      // 本体的同 id 条目通常是空占位（没有 manifests），用有没有 manifest 区分。
+      const isDlcContentDepot = v && (v.dlcappid || (v.config && v.config.optionaldlc))
+      const hasManifest = v && v.manifests && Object.keys(v.manifests).length > 0
+      if (!isDlcContentDepot && !hasManifest) continue
+    }
     const pub = (v && v.manifests && (v.manifests.public || Object.values(v.manifests)[0])) || {}
     depots.push({
       id: String(depotId),

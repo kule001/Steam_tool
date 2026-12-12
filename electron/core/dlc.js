@@ -12,6 +12,51 @@ const synthLua = require('./synthLua')
 const library = require('./library')
 const { log } = require('./util')
 
+/** 用给定的 depot 列表拼一份 lua（格式与 synthLua 一致） */
+function buildLua(appId, depots) {
+  const lines = [`addappid(${appId})`]
+  for (const d of depots) {
+    const id = String(d.id)
+    if (id === String(appId)) continue
+    if (d.keyText) lines.push(`addappid(${id}, 0, "${d.keyText}")`)
+    if (d.gid) lines.push(`setManifestid(${id}, "${d.gid}")`)
+  }
+  return lines.join('\n') + '\n'
+}
+
+/**
+ * 扫一遍 Steam 的 config/lua，算出「每个 depot 归属于哪个 app」。
+ *
+ * 为什么需要：内核把 addappid(depotId, ...) 理解成「把 depot 归属到这个文件声明的 appid」。
+ * 同一个 depot 被两个 app 同时声明就会造成归属冲突，内核构建 depot 依赖时会把
+ * steamclient 直接干崩（表现是 Steam 起不来，日志里 pipe 写入失败）。
+ * 写新脚本前先查一遍，别制造这种冲突。
+ */
+function collectDepotOwners(steamPath) {
+  const owners = new Map()
+  try {
+    const dir = library.luaDirOf(steamPath)
+    const files = require('node:fs').readdirSync(dir).filter((f) => /\.lua$/i.test(f))
+    for (const f of files) {
+      let text = ''
+      try {
+        text = require('node:fs').readFileSync(require('node:path').join(dir, f), 'utf8')
+      } catch (_) {
+        continue
+      }
+      const appM = text.match(/^\s*addappid\((\d+)\)\s*$/m)
+      if (!appM) continue
+      const app = appM[1]
+      for (const m of text.matchAll(/addappid\((\d+)\s*,\s*\d+\s*,/g)) {
+        const depot = m[1]
+        if (!owners.has(depot)) owners.set(depot, app)
+        else if (owners.get(depot) !== app) owners.set(depot, 'CONFLICT')
+      }
+    }
+  } catch (_) {}
+  return owners
+}
+
 /** 取某游戏的 DLC 清单（含名称） */
 async function list(appId) {
   const id = String(appId || '').trim()
@@ -36,48 +81,62 @@ async function install(appId, opts = {}) {
   const meta = await list(id)
   const wanted = (opts.ids && opts.ids.length ? opts.ids.map(String) : meta.dlcs.map((d) => d.appId))
 
-  // DLC 自己没有 depot（steamcmd 对 DLC 返回的 depots 是空的，只有 branches），
-  // 它的内容实际存放在「主游戏的 depot」里（license 归主游戏）。
-  // 所以只写 addappid(dlcId) 的话，内核给 DLC 生成的 manifest 里 InstalledDepots 是空的，
-  // Steam 能显示「已拥有」但游戏里拿不到 DLC 内容 —— 必须把主游戏的 depot + key 一起写上。
-  let parentDepots = []
-  try {
-    const parentEntry = library.readEntryParsed(id, steamPath)
-    parentDepots = ((parentEntry && parentEntry.depots) || []).filter((d) => d && d.id && d.key)
-  } catch (_) {}
-
+  // DLC 的内容 depot **id 就等于它自己的 appid**（steamcmd 的 depots 里带 dlcappid /
+  // config.optionaldlc 标记），所以 synthLua.build(dlcId) 现在能直接拿到 depot + 清单 gid。
+  //
+  // ⚠️ 绝不能把「主游戏的 depot」写进 DLC 的脚本：
+  // 内核把 addappid(X, ...) 理解成「把 depot X 归属到这个文件声明的 appid」，
+  // 同一个 depot 同时挂在本体和多个 DLC 上会造成归属冲突，
+  // 内核构建 depot 依赖时会直接把 steamclient 干崩（Steam 起不来，pipe 写入失败）。
+  // 所以 DLC 拿不到自己的 depot 时，只能退化成 addappid(dlcId)（只有授权条目、没有内容 depot）。
   const done = []
   const failed = []
+  // 写之前先查 depot 归属，避免制造冲突把 Steam 干崩
+  const owners = collectDepotOwners(steamPath)
   for (const dlcId of wanted) {
     try {
       let text = ''
       let keys = 0
       let manifests = 0
 
-      if (parentDepots.length) {
-        const lines = [`addappid(${dlcId})`]
-        for (const d of parentDepots) {
-          if (String(d.id) === String(dlcId)) continue
-          lines.push(`addappid(${d.id}, 0, "${d.key}")`)
-          keys += 1
-          if (d.manifestGid) {
-            lines.push(`setManifestid(${d.id}, "${d.manifestGid}")`)
-            manifests += 1
+      // 首选：DLC 自己的 depot
+      try {
+        const synth = await synthLua.build(dlcId)
+        if (synth.text) {
+          // 逐个 depot 校验归属：DLC 自己的 depot（id == dlcId）安全；
+          // 别人的 depot 会造成归属冲突，必须剔除。
+          if (synth.depots && synth.depots.length) {
+            const conflict = synth.depots.filter(
+              (d) => String(d.id) !== String(dlcId) && owners.has(String(d.id))
+            )
+            if (conflict.length) {
+              log(
+                'warn',
+                `DLC ${dlcId} 的 depot ${conflict.map((d) => d.id).join(',')} 已属于别的 app，跳过以免冲突`
+              )
+              const filtered = synth.depots.filter(
+                (d) => String(d.id) === String(dlcId) || !owners.has(String(d.id))
+              )
+              if (filtered.length !== synth.depots.length) {
+                text = buildLua(dlcId, filtered)
+                keys = filtered.filter((d) => d.keyText).length
+                manifests = filtered.filter((d) => d.gid).length
+              }
+            }
+          }
+          if (!text) {
+            text = synth.text
+            keys = synth.withKeys
+            manifests = synth.gids
           }
         }
-        text = lines.join('\n') + '\n'
+      } catch (e) {
+        log('warn', `DLC ${dlcId} 没有可用 depot：${e.message}`)
       }
 
+      // 兜底：只有授权条目，没有内容 depot
       if (!text) {
-        try {
-          const synth = await synthLua.build(dlcId)
-          text = synth.text
-          keys = synth.withKeys
-          manifests = synth.gids
-        } catch (e) {
-          // 多数 DLC 没有自己的 depot（只是授权条目），退回最简脚本
-          text = `addappid(${dlcId})\n`
-        }
+        text = `addappid(${dlcId})\n`
       }
       library.importLuaText(text, `${dlcId}.lua`, steamPath)
       const detail = meta.dlcs.find((d) => d.appId === dlcId) || {}

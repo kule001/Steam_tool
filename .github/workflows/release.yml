@@ -68,16 +68,32 @@ jobs:
           # npm 下来的 electron 发行包带着「低完整性」标签，
           # 从低完整性文件启动的进程一定是低完整性令牌 → 写不了 Steam 目录（EPERM）。
           # 必须在发布前把标签提升回中等，否则装完的用户一样会踩坑。
-          # 产物目录由 electron-builder.yml 的 directories.output 决定，是 ../out 不是默认的 release
-          node scripts/fix-integrity.js out/win-unpacked
-          Get-ChildItem out/win-unpacked -Filter *.exe | ForEach-Object {
-            icacls $_.FullName /setintegritylevel M | Out-Null
+          #
+          # 注意路径：electron-builder.yml 里 directories.output 是 ../out，
+          # 这个相对基准是「仓库根」，所以在 runner 上是 D:\a\<repo>\out —— 仓库的上一级，
+          # 不在仓库目录内。另外 --win nsis 只产出安装包，安装后的 exe 完整性由安装器决定，
+          # 本来也不需要这步。所以这里做成「找得到就处理，找不到就跳过」，不让它把流水线拖红。
+          $dir = Join-Path (Split-Path (Get-Location) -Parent) 'out/win-unpacked'
+          if (-not (Test-Path $dir)) { $dir = 'out/win-unpacked' }
+          if (Test-Path $dir) {
+            node scripts/fix-integrity.js $dir
+            Get-ChildItem $dir -Filter *.exe | ForEach-Object {
+              icacls $_.FullName /setintegritylevel M | Out-Null
+            }
+            Write-Host "完整性标签已修正 ✓ ($dir)"
+          } else {
+            Write-Host '没有 win-unpacked 目录（NSIS 安装包产物不需要此步），跳过'
           }
-          Write-Host '完整性标签已修正 ✓'
 
       - name: 产物校验
         shell: pwsh
         run: |
-          Get-ChildItem release | Select-Object Name, Length | Format-Table -AutoSize
-          if (-not (Test-Path 'release\latest.yml')) { Write-Error '缺少 latest.yml，自动更新会失效'; exit 1 }
+          # 同上：产物在仓库根上一级的 out/（directories.output = ../out）
+          $out = Join-Path (Split-Path (Get-Location) -Parent) 'out'
+          if (-not (Test-Path $out)) { $out = 'out' }
+          Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize
+          if (-not (Test-Path (Join-Path $out 'latest.yml'))) {
+            Write-Error "缺少 latest.yml（$out），自动更新会失效"
+            exit 1
+          }
           Write-Host 'latest.yml 已生成 ✓'

@@ -214,9 +214,49 @@ function createWindow() {
     mainWindow = null
   })
 
+  mainWindow.webContents.on('render-process-gone', (_e, d) =>
+    log('error', '渲染进程退出：' + JSON.stringify(d))
+  )
+  // 渲染进程的 console/error 一律写进日志文件。
+  // 为什么：React 渲染异常时整棵树被卸载，页面只剩窗口底色（一片黑），
+  // 用户看不到任何提示，只有日志里有线索。没有这段就只能靠猜。
+  mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    if (level >= 2) {
+      log('error', `渲染进程[${level}] ${message}（${sourceId}:${line}）`)
+    }
+  })
+  mainWindow.webContents.on('unresponsive', () => log('warn', '渲染进程无响应（UI 卡住了）'))
+  mainWindow.webContents.on('responsive', () => log('info', '渲染进程恢复响应'))
+
+  // 「一片黑」的自查：渲染进程活着但没画出任何东西时，光看进程是发现不了的。
+  // 这里在窗口显示后 8 秒检查一次渲染进程的 DOM 里有没有内容，
+  // 没有就往日志里写明「界面是空的」+ 常见的两个原因，避免只能靠猜。
+  const emptyCheck = setTimeout(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    try {
+      mainWindow.webContents
+        .executeJavaScript(
+          "(()=>{const r=document.getElementById('root');return JSON.stringify({len:r?r.innerHTML.length:0,ready:document.readyState})})()",
+          true
+        )
+        .then((res) => {
+          let info = null
+          try {
+            info = JSON.parse(String(res))
+          } catch (_) {}
+          if (info && !info.len) {
+            log('warn', `界面是空的（root 内容 0 字节，readyState=${info.ready}）。` +
+              '常见原因：① 打包的 dist 与 asar 不匹配（改完前端要重新 npm run build 再打包）；' +
+              '② 同时跑了 vite build / 大量文件写入把渲染进程拖住；③ 渲染进程异常（看上面的 console 日志）')
+          }
+        })
+        .catch(() => {})
+    } catch (_) {}
+  }, 8000)
+  mainWindow.on('closed', () => clearTimeout(emptyCheck))
+
   if (process.env.STEAMVAULT_DEBUG) {
     mainWindow.webContents.on('did-finish-load', () => log('info', '渲染进程加载完成'))
-    mainWindow.webContents.on('render-process-gone', (_e, d) => log('error', '渲染进程退出：' + JSON.stringify(d)))
   }
   return mainWindow
 }

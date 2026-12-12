@@ -3,14 +3,56 @@
  * DLC 入库：把某个游戏的全部 DLC 也写进库。
  *
  * DLC 列表来自 Steam 公开元数据（extended.listofdlc），
- * 每个 DLC 用与主游戏相同的思路生成脚本：
- *   depot + 清单 GID（steamcmd） + 密钥（密钥库）
  * 每个 DLC 单独存一份 <dlcId>.lua，这样它在库里是独立条目（可单独删）。
+ *
+ * ★ 关键：DLC 的 depot 归主游戏所有。内核把 `addappid(depotId, ...)` 理解成
+ *   「depot 归属到这个文件里 addappid 声明的那个 app」，所以
+ *   - 写 `addappid(<dlcId>)` + `addappid(<主游戏depot>, ...)` = 把主游戏的 depot
+ *     抢归给 DLC，**同一个 depot 被本体和多个 DLC 同时声明 → 归属冲突 → 内核崩 steamclient**；
+ *   - 正确做法和入库页「DLC 自动转 parent」一致：**复用主游戏那份 lua**，
+ *     文件里第一行是 `addappid(<主游戏>)`，depot 归属主游戏，不冲突，DLC 随主游戏解锁。
+ *
+ * 优先用 DLC 自己的 depot（部分 DLC 公开 appinfo 里就有自己的 depot，
+ * 那时第一行是 `addappid(<dlcId>)`，归属同样正确）；拿不到才复用主游戏的 lua。
  */
+const fs = require('node:fs')
+const path = require('node:path')
 const steamcmd = require('./steamcmd')
 const synthLua = require('./synthLua')
 const library = require('./library')
 const { log } = require('./util')
+
+/** 读 DLC 脚本模式设置（auto / separate / share），读不到按 auto */
+function readDlcScriptMode() {
+  try {
+    const s = require('./settings').read()
+    const m = s.dlcScriptMode
+    return m === 'separate' || m === 'share' ? m : 'auto'
+  } catch (_) {
+    return 'auto'
+  }
+}
+
+/** 读主游戏已生成的 lua 原文（找不到返回空串） */
+function readParentLua(parentId, steamPath) {
+  try {
+    let fileName = ''
+    try {
+      const item = library.getItem(String(parentId))
+      if (item && item.fileName) fileName = item.fileName
+    } catch (_) {}
+    const dir = library.luaDirOf(steamPath)
+    const candidates = [fileName, `${parentId}.lua`].filter(Boolean)
+    for (const f of candidates) {
+      const p = path.join(dir, f)
+      if (fs.existsSync(p)) {
+        const text = fs.readFileSync(p, 'utf8')
+        if (text.trim()) return text
+      }
+    }
+  } catch (_) {}
+  return ''
+}
 
 /** 用给定的 depot 列表拼一份 lua（格式与 synthLua 一致） */
 function buildLua(appId, depots) {
@@ -89,6 +131,14 @@ async function install(appId, opts = {}) {
   // 同一个 depot 同时挂在本体和多个 DLC 上会造成归属冲突，
   // 内核构建 depot 依赖时会直接把 steamclient 干崩（Steam 起不来，pipe 写入失败）。
   // 所以 DLC 拿不到自己的 depot 时，只能退化成 addappid(dlcId)（只有授权条目、没有内容 depot）。
+  // 主游戏的本地拼装**只做一次**（每个 DLC 都重拼一次会慢到不可用：5 个 DLC 要 15 分钟）
+  let parentSynth = null
+  try {
+    parentSynth = await synthLua.build(id)
+  } catch (e) {
+    log('warn', `主游戏 ${id} 本地拼装失败：${e.message}`)
+  }
+
   const done = []
   const failed = []
   // 写之前先查 depot 归属，避免制造冲突把 Steam 干崩
@@ -134,11 +184,63 @@ async function install(appId, opts = {}) {
         log('warn', `DLC ${dlcId} 没有可用 depot：${e.message}`)
       }
 
-      // 兜底：只有授权条目，没有内容 depot
+      // 兜底：这个 DLC 没有自己的 depot（纯授权型，内容在主游戏的 depot 里）。
+      //
+      // ★ 'separate' 模式（默认，用户要求）：**本体 1 个 lua、每个 DLC 各自 1 个 lua，各写各的**。
+      //   纯授权型 DLC 只写一行 addappid(<dlcId>) —— 它拿到授权，内容随主游戏一起下载；
+      //   DLC 文件里**不重复主游戏的 depot**，所以：
+      //     ① 三个文件彻底独立、可以单独删/单独改；
+      //     ② 同一个 depot 只被主游戏声明一次 → **不会有 depot 归属冲突**。
+      // ★ 'share' 模式：复用主游戏的 depot 行，内容最完整，
+      //   但 DLC 文件里会重复主游戏的 depot（同一 depot 被多个文件声明）。
+      let reusedParent = false
       if (!text) {
-        text = `addappid(${dlcId})\n`
+        // ★ 模式判定：
+        //   auto（默认）—— 纯授权型 DLC 的 depot 物理上就住在主游戏里，
+        //     拿不到自己的 depot id/gid/key → 只能带主游戏的 depot 行（share），
+        //     否则它必然「无清单 无密钥」。有自己 depot 的 DLC 走上面的首选路径，本来就是独立的。
+        //   separate —— 强制完全分开（纯授权型 DLC 会显示「无清单 无密钥」）。
+        //   share     —— 强制复用主游戏的 depot 行。
+        const mode = readDlcScriptMode()
+        const useShare = mode === 'share' || mode === 'auto'
+        if (useShare) {
+          // 优先本地拼装主游戏：**在线源给的脚本可能只带 1 个 depot**，
+          // 而 DLC 的内容分散在主游戏的多个 depot 里（实测 2077 有 4 个 depot 承载 5 个 DLC）。
+          let parentLua = ''
+          if (parentSynth && parentSynth.text && parentSynth.depots && parentSynth.depots.length) {
+            parentLua = parentSynth.text
+            log('info', `DLC ${dlcId} 使用本地拼装的主游戏 ${id}（depot ${parentSynth.depots.length} · 清单 ${parentSynth.gids}）`)
+          }
+          if (!parentLua) parentLua = readParentLua(id, steamPath)
+          if (parentLua) {
+            // 末尾补一条 addappid(<dlcId>)：内核把每条 addappid 都当成「声明一个 app」，
+            // 这一句让 DLC 自己也拿到授权；depot 归属仍归第一个声明（主游戏）。
+            const decl = `addappid(${dlcId})`
+            if (!new RegExp(`^\\s*${decl}\\s*$`, 'm').test(parentLua)) {
+              parentLua = parentLua.replace(/\s*$/, '') + '\n' + decl + '\n'
+            }
+            text = parentLua
+            reusedParent = true
+            keys = (parentLua.match(/addappid\(\d+\s*,\s*\d+\s*,/g) || []).length
+            manifests = (parentLua.match(/setManifestid\(/g) || []).length
+            log('info', `DLC ${dlcId} 复用主游戏 ${id} 的 lua（depot ${keys} · 清单 ${manifests}）并声明自身`)
+          } else {
+            text = `addappid(${dlcId})\n`
+            log('warn', `DLC ${dlcId} 没有自己的 depot，且主游戏 ${id} 也没有入库脚本`)
+          }
+        } else {
+          // separate：只声明 DLC 自己，内容随主游戏下载
+          text = `addappid(${dlcId})\n`
+          log('info', `DLC ${dlcId} 没有独立 depot（内容随主游戏 ${id} 下载），脚本只写授权声明`)
+        }
       }
-      library.importLuaText(text, `${dlcId}.lua`, steamPath)
+      // reusedParent 时内容里的 appId 是主游戏，必须显式指定落盘名与条目 appId，
+      // 否则会覆盖主游戏的脚本和库条目。
+      library.importLuaText(text, `${dlcId}.lua`, steamPath, {
+        targetName: `${dlcId}.lua`,
+        entryAppId: String(dlcId),
+        extra: { name: '', isDlc: true, parentAppId: String(id) },
+      })
       const detail = meta.dlcs.find((d) => d.appId === dlcId) || {}
       const name = detail.nameZh || detail.name || ''
       if (name) {

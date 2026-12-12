@@ -23,6 +23,15 @@ const DEFAULTS = {
     'https://gcore.jsdelivr.net/gh/zhouchentao666/ManifestHubFork@{appid}/{appid}.lua',
   ],
   manifestProvider: 'wudrm',
+  // DLC 入库脚本模式：
+  //  'auto'（默认）—— 按 DLC 类型自动选：
+  //      · 有自己 depot 的 DLC → 脚本只写它自己的 depot，**和本体完全独立**；
+  //      · 纯授权型 DLC（公开 appinfo 里查不到自己的 depot）→ 脚本里带主游戏的 depot 行
+  //        （它的 depot 物理上就住在主游戏里，不这么写就拿不到清单和密钥），
+  //        第一行仍声明主游戏（depot 归属不变、不会冲突），末尾再声明 DLC 自己。
+  //  'separate' —— 强制完全分开（纯授权型 DLC 会显示「无清单 无密钥」）。
+  //  'share'      —— 强制全部复用主游戏的 depot 行。
+  dlcScriptMode: 'auto',
   // ZIP 清单库：拉整个分支快照包（archive），包内可能是 lua，也可能只有 manifest + Key.vdf，
   // 后者由程序自己拼装成 lua（Auiowu/ManifestAutoUpdate 就是这种结构）
   zipTemplates: [

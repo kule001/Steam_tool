@@ -51,6 +51,9 @@ async function appInfo(appId) {
       size: num(pub.size),
       maxSize: num(v && v.maxsize),
       gid: pub.gid ? String(pub.gid) : '',
+      // DLC 的内容 depot 在 appinfo 里挂在**主游戏**下面（条目带 dlcappid 标记）。
+      // 它只能归属那个 DLC 自己，写进本体的脚本会造成 depot 归属冲突（内核崩 steamclient）。
+      isDlc: !!(v && (v.dlcappid || (v.config && v.config.optionaldlc))),
       public: !(v && v.encrypted === false ? false : true),
     })
   }

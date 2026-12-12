@@ -29,6 +29,7 @@ const PROVIDERS = [
 const DEFAULT_CFG: TomlConfig = {
   logLevel: 'info',
   manifestProvider: 'wudrm',
+  dlcScriptMode: 'auto',
   timeoutResolve: 5000,
   timeoutConnect: 5000,
   timeoutSend: 10000,
@@ -84,6 +85,7 @@ export default function ConfigPage() {
       await saveConfig(cfg)
       await patchSettings({
         manifestProvider: cfg.manifestProvider,
+        dlcScriptMode: (cfg as any).dlcScriptMode || 'auto',
         luaTemplates: sources.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
         zipTemplates: zipSources.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
         coverMirror: mirror.trim(),
@@ -146,6 +148,21 @@ export default function ConfigPage() {
             <Col xs={24} md={8}>
               <Form.Item name="manifestProvider" label="清单请求码上游">
                 <Select options={PROVIDERS} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={8}>
+              <Form.Item
+                name="dlcScriptMode"
+                label="DLC 入库脚本模式"
+                tooltip={"separate：本体 1 个 lua、每个 DLC 各自 1 个 lua，纯授权型 DLC 只写 addappid，内容随本体下载；share：纯授权型 DLC 的脚本里复用主游戏的 depot 行（内容完整但会重复声明同一个 depot）"}
+              >
+                <Select
+                  options={[
+                    { value: 'auto', label: '自动（推荐）' },
+                    { value: 'separate', label: '强制分开' },
+                    { value: 'share', label: '强制复用主游戏 depot' },
+                  ]}
+                />
               </Form.Item>
             </Col>
             <Col xs={12} md={4}>
@@ -226,7 +243,7 @@ export default function ConfigPage() {
             name="remoteTemplate"
             label="steam-monitor 镜像模板（必须含 {channel} {component} {sha256}）"
           >
-            <Input placeholder="https://cdn.t6k.cn/OpenSteam001/steam-monitor/{channel}/{component}/{sha256}.toml" className="sv-mono" />
+            <Input placeholder="https://fastly.jsdelivr.net/gh/huanyuejue/steam-monitor@main/{channel}/{component}/{sha256}.toml" className="sv-mono" />
           </Form.Item>
         </div>
       </Form>

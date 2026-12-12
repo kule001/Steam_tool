@@ -137,9 +137,14 @@ async function main() {
 
   await check('清单请求码（wudrm 网络）', async () => {
     const manifest = require('../electron/core/manifest')
+    // 首选源失败会自动降级（wudrm 会间歇性 522），所以这里只要**最终拿到请求码**就算过
     const r = await manifest.fetchManifestCode('5656605350306673283', 'wudrm')
-    if (!r.ok) throw new Error('未取得请求码，HTTP ' + r.status)
-    return `code=${r.code} ${r.elapsed}ms`
+    if (!r.ok) {
+      const detail = (r.tried || []).join('；') || ('HTTP ' + r.status)
+      throw new Error('所有上游都未取得请求码（' + detail + '）')
+    }
+    const via = r.provider === 'wudrm' ? '' : '（降级到 ' + r.providerLabel + '）'
+    return `code=${r.code} ${r.elapsed}ms ${r.providerLabel}${via}`
   })
 
   await check('应用设置读写', () => {

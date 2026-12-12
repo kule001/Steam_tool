@@ -50,6 +50,9 @@ async function build(appId, opts = {}) {
 
   const depots = []
   for (const d of info.depots) {
+    // 属于**别的** DLC 的 depot 不能写进来：它归那个 DLC，
+    // 写进本体脚本会让同一个 depot 被两个 app 声明 → 内核崩 steamclient
+    if (d.isDlc && String(d.id) !== String(id)) continue
     const key = keys[d.id] || ''
     depots.push({ id: d.id, gid: d.gid, size: d.size || d.maxSize || 0, key: !!key, keyText: key || '' })
     if (key) {

@@ -33,7 +33,7 @@ enabled = false
 
 [remote]
 # 自定义 steam-monitor 镜像模板，必须包含 {channel} {component} {sha256}
-# url_template = "https://cdn.t6k.cn/OpenSteam001/steam-monitor/{channel}/{component}/{sha256}.toml"
+# url_template = "https://fastly.jsdelivr.net/gh/huanyuejue/steam-monitor@main/{channel}/{component}/{sha256}.toml"
 
 [cloud]
 enabled = false
@@ -154,7 +154,7 @@ function buildToml(vm, previousText = '') {
   lines.push('[remote]')
   lines.push('# 自定义 steam-monitor 镜像模板，必须包含 {channel} {component} {sha256}')
   if (vm.remoteTemplate) lines.push(`url_template = "${vm.remoteTemplate}"`)
-  else lines.push('# url_template = "https://cdn.t6k.cn/OpenSteam001/steam-monitor/{channel}/{component}/{sha256}.toml"')
+  else lines.push('# url_template = "https://fastly.jsdelivr.net/gh/huanyuejue/steam-monitor@main/{channel}/{component}/{sha256}.toml"')
   lines.push('')
   lines.push('[cloud]')
   lines.push(`enabled = ${vm.cloudEnabled ? 'true' : 'false'}`)

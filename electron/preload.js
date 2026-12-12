@@ -59,6 +59,7 @@ const api = {
     uninstall: () => call('kernel:uninstall'),
     patternStatus: () => call('kernel:pattern-status'),
     patternRepair: () => call('kernel:pattern-repair'),
+    patternSync: () => call('kernel:pattern-sync'),
   },
   steam: {
     launch: (onlineFix) => call('steam:launch', { onlineFix }),

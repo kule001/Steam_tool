@@ -224,3 +224,36 @@
 ## 1.15.17 · 2026-12-12
 
 - 修复一键安装内核会降级导致 Steam 起不来：我们的 Release 没有 OpenSteamTool-*-full.zip，downloadBundledKernel 返回 null 就回退到官方 latest(1.4.8)，把用户手上的 1.5.6 换成更旧的 1.4.8，内核在 Steam 启动时根本起不来（实测 dll 从 2,850,816 换成 1,446,400 字节）。现在装前记录当前版本，装后若发现降级自动用备份回滚并报错
+## 1.15.18 · 2026-12-12
+
+- 内核签名镜像源改用 fastly.jsdelivr.net（cdn.jsdelivr.net 国内不通、cdn.t6k.cn 已 404 失效，导致签名过期报 signature file not found）；新增 scripts/make-kernel-full-zip.js 打包含最新签名的 OpenSteamTool 完整内核包
+## 1.15.19 · 2026-12-12
+
+- 一键安装内核的下载源改成三级优先级：① 我们的 Release 里的 OpenSteamTool-*-full.zip（按版本号排序取最高，不再拿第一个）② huanyuejue/OpenSteamTool latest（1.5.8，真正的维护方）③ OpenSteam001 latest（1.4.8，仅最后兜底）。之前固定用 OpenSteam001，每次都装 1.4.8 造成降级，Steam 直接起不来
+## 1.15.20 · 2026-12-12
+
+- GitHub API 加多入口自动回退（api.github.com → gh-proxy.com → gh-proxy.net）：匿名配额只有 60 次/小时，用完后直连全部 403，一键安装内核会报「未能从任何上游源取得内核包」；实测 gh-proxy.com 代理同一路径能返回正确数据与二进制
+## 1.15.21 · 2026-12-12
+
+- 签名镜像源改到 huanyuejue/steam-monitor（1.5.8 配套签名，含 DepotLicenseGate）；OpenSteam001 的签名是旧版内核的，缺这个函数，导致内核报「签名缺失」
+## 1.15.22 · 2026-12-12
+
+- 修复单独入库 DLC 无效：纯授权型 DLC（查不到自己的 depot）改为复用主游戏脚本——内容里第一行声明主游戏，depot 归属主游戏不冲突，落盘名仍用 <dlcId>.lua（importLuaText 新增 targetName/entryAppId 参数）；同时 steamcmd 给 DLC 的 depot 打 isDlc 标记，synthLua 剔除属于别的 DLC 的 depot，避免同一个 depot 被两个 app 声明
+## 1.15.23 · 2026-12-12
+
+- 入库页的 DLC 入库现在会在游戏库生成独立条目（原先按内容里声明的主游戏命名，游戏库看不到 DLC）；DLC 复用主游戏脚本时改用本地拼装的完整本体脚本（在线源那份常只有 1 个 depot，DLC 内容分散在多个 depot 里）；主游戏拼装结果缓存，避免每个 DLC 重拼一次（5 个 DLC 从 15 分钟降到 13 秒）
+## 1.15.24 · 2026-12-12
+
+- 签名库：修复检测路径（内核 1.5.x 用 opensteamtool\<component>\，旧版才是 opensteamtool\pattern\<component>\，之前一直找错目录导致显示「不可用」）；新增「从上游同步签名」按钮，按当前 dll 的 SHA256 去 huanyuejue/steam-monitor 取对应签名（内核自带的 raw.githubusercontent 源国内不通）
+## 1.15.25 · 2026-12-12
+
+- 修复 DLC 勾选后提示入库但库里仍显示「未入库」：DLC 复用主游戏脚本时末尾补一条 addappid(<dlcId>)（内核按每条 addappid 声明一个 app，这样 DLC 自己也拿到授权，depot 归属仍归主游戏不冲突），同时库的「已入库」判定改为统计脚本里全部声明的 app（mainAppIds）而不只是第一个
+## 1.15.26 · 2026-12-12
+
+- DLC 入库脚本与本体彻底分开：本体 1 个 lua、每个 DLC 各自 1 个 lua，纯授权型 DLC 只写 addappid(<dlcId>)（内容随主游戏 depot 下载），不再重复主游戏的 depot；新增设置项 dlcScriptMode（separate 默认 / share 复用主游戏 depot）
+## 1.15.27 · 2026-12-12
+
+- 修复界面偶发一片黑看不到任何提示：加 React 错误边界（渲染异常时显示错误栈而不是空白页）、渲染进程 console/崩溃/无响应全部写进日志、窗口显示 8 秒后自查 root 是否为空并记录原因
+## 1.15.28 · 2026-12-12
+
+- 清单请求码加自动降级链：wudrm 实测会间歇性 522（Cloudflare 后端），失败自动降级到 20770407；实测 opensteamtool 403、steamrun 500 已从链中移除

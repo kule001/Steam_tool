@@ -128,6 +128,9 @@ function syncLibrary(steamPath) {
       best.set(parsed.appId, { parsed, fileName: name, filePath: full })
     }
     present.add(parsed.appId)
+    // 一份脚本可以声明**多个** app（DLC 复用主游戏脚本时，末尾会补一条 addappid(<dlcId>)），
+    // 每一个声明到的 app 都算「已入库」，否则 DLC 会被判成未入库。
+    for (const id of parsed.mainAppIds || []) present.add(id)
   }
 
   for (const [appId, info] of best) {
@@ -252,24 +255,43 @@ function deleteEntry(appId, steamPath, options = {}) {
 }
 
 /** 直接把一个 lua 文本导入到目录（不经过结构化编辑） */
-function importLuaText(text, fileName, steamPath) {
+/**
+ * 导入一段 lua 文本。
+ *
+ * @param {string} text        lua 内容
+ * @param {string} fileName    逻辑文件名（用于解析出错信息）
+ * @param {string} steamPath
+ * @param {object} [opts]
+ * @param {string} [opts.targetName]  落盘文件名（默认按内容里第一个 addappid() 命名）
+ * @param {string} [opts.entryAppId]  库条目要挂到哪个 appId 下（默认按内容里的声明）。
+ *        DLC 复用主游戏脚本时，内容里声明的是**主游戏**，但这条记录要挂在 **DLC** 名下，
+ *        否则会把主游戏的 index 条目覆盖掉。
+ * @param {object} [opts.extra]        附加到条目的字段（name / isDlc / parentAppId …）
+ */
+function importLuaText(text, fileName, steamPath, opts) {
+  const o = opts || {}
   const luaDir = luaDirOf(steamPath)
   const parsed = luaCore.parseLua(text, fileName)
   if (!parsed.appId) throw new Error(`${fileName}：未能识别主 AppID`)
-  const target = path.join(luaDir, `${parsed.appId}.lua`)
+  const entryAppId = o.entryAppId ? String(o.entryAppId) : String(parsed.appId)
+  const finalName = o.targetName ? String(o.targetName) : `${parsed.appId}.lua`
+  const target = path.join(luaDir, finalName)
   if (!isInside(luaDir, target)) throw new Error('目标路径越界')
   fs.mkdirSync(luaDir, { recursive: true })
   writeFileSafe(target, text, 'utf8')
   log('info', `导入 ${fileName} → ${target}`)
 
   const idx = readIndex()
-  idx.items[parsed.appId] = buildItem(parsed.appId, parsed, path.basename(target), target, Object.assign(
-    {},
-    idx.items[parsed.appId],
-    { source: 'import' }
-  ))
+  // 条目挂到 entryAppId 下；解析出来的 depot 等信息仍来自内容
+  idx.items[entryAppId] = buildItem(
+    entryAppId,
+    Object.assign({}, parsed, { appId: entryAppId }),
+    path.basename(target),
+    target,
+    Object.assign({}, idx.items[entryAppId], o.extra || {}, { source: 'import' })
+  )
   writeIndex(idx)
-  return { appId: parsed.appId, item: idx.items[parsed.appId], filePath: target, parsed }
+  return { appId: entryAppId, item: idx.items[entryAppId], filePath: target, parsed }
 }
 
 /** 读取某条目当前的 lua 并解析（.st 会自动解码） */

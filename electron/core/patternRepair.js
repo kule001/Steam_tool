@@ -27,8 +27,23 @@ const TARGETS = [
 
 const MAX_SIG_HITS = 40
 
+/**
+ * 签名（pattern）目录根。
+ *
+ * ⚠️ 内核 1.5.x 的目录结构变了：
+ *   旧版（1.4.x）：`<Steam>\opensteamtool\pattern\<component>\<sha256>.toml`
+ *   1.5.x：      `<Steam>\opensteamtool\<component>\<sha256>.toml`   ← 没有 pattern 这一层
+ * 检测时按实际存在的那个来，两个都没有才报「没装内核」。
+ */
 function patternRoot(steamPath) {
-  return path.join(String(steamPath || ''), 'opensteamtool', 'pattern')
+  const base = path.join(String(steamPath || ''), 'opensteamtool')
+  const flat = base
+  const nested = path.join(base, 'pattern')
+  const hasFlat = ['steamclient', 'steamui'].some((k) => fs.existsSync(path.join(flat, k)))
+  const hasNested = ['steamclient', 'steamui'].some((k) => fs.existsSync(path.join(nested, k)))
+  if (hasFlat) return flat
+  if (hasNested) return nested
+  return flat
 }
 
 function sha256File(p) {
@@ -322,4 +337,101 @@ function repair(steamPath) {
         : '签名与当前 Steam 版本不对应，需等上游发布对应版本的签名（程序不会改写签名文件）',
   }
 }
-module.exports = { diagnose, repair, patternRoot, TARGETS }
+/**
+ * 签名上游源（按优先级）。
+ *
+ * huanyuejue/steam-monitor 是 1.5.x 内核的维护方，签名里有 DepotLicenseGate；
+ * OpenSteam001/steam-monitor 是旧内核的签名（缺那个函数），只能兜底。
+ */
+const SIGN_SOURCES = [
+  { repo: 'huanyuejue/steam-monitor', ref: 'main', label: 'huanyuejue' },
+  { repo: 'OpenSteam001/steam-monitor', ref: 'pattern', label: 'OpenSteam001' },
+]
+
+/**
+ * 从上游同步当前 Steam 版本对应的签名。
+ *
+ * 为什么需要：内核自己也会去拉签名，但它用的是 `raw.githubusercontent.com`
+ * （国内不通）加 `gh-proxy.com` 回退（对部分路径 404），所以经常「下了但不是当前版本」。
+ * 这里直接按 dll 的 SHA256 去上游取对应的那一份，落到本地签名目录。
+ *
+ * @returns {Promise<Array<{key,label,ok,sha,message,tried?}>>}
+ */
+async function syncFromUpstream(steamPath) {
+  const { rawRequest } = require('./net')
+  const root = patternRoot(steamPath)
+  const out = []
+  for (const t of TARGETS) {
+    const dllPath = path.join(String(steamPath || ''), t.dll)
+    if (!fs.existsSync(dllPath)) {
+      out.push({ key: t.key, label: t.label, ok: false, message: `找不到 ${t.dll}` })
+      continue
+    }
+    let sha = ''
+    try {
+      sha = sha256File(dllPath)
+    } catch (e) {
+      out.push({ key: t.key, label: t.label, ok: false, message: `读取 ${t.dll} 失败：${e.message}` })
+      continue
+    }
+    const dir = path.join(root, t.key)
+    const dest = path.join(dir, `${sha}.toml`)
+    if (fs.existsSync(dest)) {
+      out.push({ key: t.key, label: t.label, ok: true, sha, message: '本地已有对应签名' })
+      continue
+    }
+
+    const tried = []
+    let done = false
+    for (const src of SIGN_SOURCES) {
+      for (const chan of ['pattern', 'ipc']) {
+        const api =
+          `https://api.github.com/repos/${src.repo}/contents/${chan}/${t.key}/${sha}.toml?ref=${src.ref}`
+        try {
+          const res = await rawRequest(api, {
+            timeout: 20000,
+            headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SteamVault' },
+          })
+          if (res.status !== 200) {
+            tried.push(`${src.label}/${chan} HTTP ${res.status}`)
+            continue
+          }
+          const j = JSON.parse(res.buffer.toString('utf8'))
+          const text = Buffer.from(j.content || '', 'base64').toString('utf8')
+          if (!text || text.length < 50) {
+            tried.push(`${src.label}/${chan} 内容为空`)
+            continue
+          }
+          fs.mkdirSync(dir, { recursive: true })
+          fs.writeFileSync(dest, text, 'utf8')
+          out.push({
+            key: t.key,
+            label: t.label,
+            ok: true,
+            sha,
+            source: `${src.label}/${chan}`,
+            message: `已从 ${src.label}/${chan} 同步（${text.length} 字节）`,
+          })
+          done = true
+          break
+        } catch (e) {
+          tried.push(`${src.label}/${chan} ${e.message}`)
+        }
+      }
+      if (done) break
+    }
+    if (!done) {
+      out.push({
+        key: t.key,
+        label: t.label,
+        ok: false,
+        sha,
+        message: '上游还没有这个版本的签名（Steam 更新后上游通常稍后才同步，需要等）',
+        tried,
+      })
+    }
+  }
+  return out
+}
+
+module.exports = { diagnose, repair, syncFromUpstream, patternRoot, TARGETS }

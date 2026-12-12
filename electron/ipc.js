@@ -113,8 +113,27 @@ function buildEnvInfo() {
 function importOneText(text, fileName, steamPath) {
   const parsed = luaCore.parseLua(text, fileName)
   if (!parsed.appId) throw new Error('未能识别主 AppID')
-  const res = library.importLuaText(text, fileName, steamPath)
-  return { file: fileName, appId: parsed.appId, ok: true, depots: parsed.counts.all }
+  // ★ 文件名里的 appId 与内容里声明的 appId 不一致 → 这是「DLC 复用主游戏脚本」的情况：
+  //   内容里第一行是 addappid(<主游戏>)，所以内核把 depot 归属主游戏（不会冲突），DLC 随本体解锁；
+  //   但这条库记录要挂在 **DLC** 名下，否则库里只会多出/覆盖本体条目，游戏库看不到这个 DLC。
+  const nameId = String(fileName || '').replace(/\.lua$/i, '')
+  const isDlcReuse = /^\d+$/.test(nameId) && nameId !== String(parsed.appId)
+  const res = library.importLuaText(text, fileName, steamPath, isDlcReuse
+    ? {
+        targetName: `${nameId}.lua`,
+        entryAppId: nameId,
+        extra: { isDlc: true, parentAppId: String(parsed.appId) },
+      }
+    : null)
+  return {
+    file: fileName,
+    appId: parsed.appId,
+    entryAppId: isDlcReuse ? nameId : String(parsed.appId),
+    isDlc: isDlcReuse,
+    ok: true,
+    depots: parsed.counts.all,
+    res,
+  }
 }
 
 function importFiles(paths, steamPath) {
@@ -647,6 +666,12 @@ function registerIpc(getWindow) {
     const steamPath = requireSteamPath()
     return patternRepair.diagnose(steamPath)
   })
+  handle('kernel:pattern-sync', async () => {
+    const steamPath = requireSteamPath()
+    const results = await patternRepair.syncFromUpstream(steamPath)
+    log('info', '签名同步：' + results.map((x) => x.key + '(' + (x.ok ? x.message : '失败') + ')').join('，'))
+    return results
+  })
   handle('kernel:pattern-repair', () => {
     const steamPath = requireSteamPath()
     const r = patternRepair.repair(steamPath)
@@ -798,6 +823,11 @@ function registerIpc(getWindow) {
   })
 
   handle('log:history', () => logHistory())
+  // 渲染层主动写日志（ErrorBoundary 用）：出错时用户界面能看到提示，日志里也有栈
+  handle('log:write', ({ level, message }) => {
+    log(level === 'error' ? 'error' : 'info', `[渲染] ${String(message || '')}`)
+    return true
+  })
   handle('util:human-size', ({ bytes }) => humanSize(bytes))
 }
 

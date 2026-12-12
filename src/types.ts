@@ -163,6 +163,8 @@ export interface Settings {  steamPath: string
   zipTemplates: string[]
   hostsAccelIp: string
   manifestProvider: string
+  /** DLC 入库脚本模式：separate（分开，各写各的）| share（复用主游戏 depot） */
+  dlcScriptMode: 'auto' | 'separate' | 'share'
   autoMeta: boolean
   extraLaunchArgs: string
   confirmDelete: boolean
@@ -271,6 +273,7 @@ export interface LibItem {
 export interface TomlConfig {
   logLevel: string
   manifestProvider: string
+  dlcScriptMode?: 'auto' | 'separate' | 'share'
   timeoutResolve: number
   timeoutConnect: number
   timeoutSend: number
@@ -396,6 +399,8 @@ export interface SteamVaultApi {
     patternStatus(): Promise<PatternStatus>
     /** 一键修复失效的 rva 偏移（会先备份 TOML） */
     patternRepair(): Promise<PatternRepairResult>
+    /** 从上游同步当前 Steam 版本对应的签名（按 dll 的 SHA256 去上游取） */
+    patternSync(): Promise<PatternSyncResult[]>
     installZip(): Promise<any>
     installPath(zipPath: string): Promise<any>
     installRelease(): Promise<any>
@@ -544,6 +549,16 @@ export interface PatternStatus {
   patternDir: string
   items: PatternItem[]
   summary: string
+}
+
+export interface PatternSyncResult {
+  key: string
+  label: string
+  ok: boolean
+  sha?: string
+  source?: string
+  message: string
+  tried?: string[]
 }
 
 export interface PatternRepairResult {

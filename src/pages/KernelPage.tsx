@@ -94,10 +94,50 @@ export default function KernelPage() {
         const fixed = r.results.filter((x) => x.ok).map((x) => `${x.key} ${x.changed} 条`)
         message.success(`签名已修复（${fixed.join('，') || '无需改动'}），重启 Steam 后生效`)
       } else {
-        message.warning('还有签名没能修好，可能需要从上游同步新版签名')
+        message.warning('还有签名没能修好，可以点「从上游同步签名」拉当前版本')
       }
     } catch (e: any) {
       message.error('修复失败：' + (e?.message || '未知错误'))
+    } finally {
+      setBusy('')
+    }
+  }
+
+  /**
+   * 从上游同步当前 Steam 版本对应的签名。
+   *
+   * 内核自己也会去拉，但它走 raw.githubusercontent.com（国内不通）+ gh-proxy 回退（部分路径 404），
+   * 经常「下了但不是当前版本」。这里按 dll 的 SHA256 直接去上游取对应的那一份。
+   */
+  const syncPattern = async () => {
+    setBusy('pattern')
+    try {
+      const results = await api.kernel.patternSync()
+      const ok = results.filter((x) => x.ok)
+      const bad = results.filter((x) => !x.ok)
+      // 同步完立刻复检，确认真的装上了
+      try {
+        setPattern(await api.kernel.patternStatus())
+      } catch (_) {}
+      if (bad.length === 0) {
+        message.success(
+          `签名已同步（${ok.map((x) => `${x.label} ${x.source || '本地已有'}`).join('，')}），重启 Steam 后生效`,
+          6
+        )
+      } else if (ok.length) {
+        message.warning(
+          `部分同步成功：${ok.map((x) => x.label).join('、')}；` +
+            `${bad.map((x) => `${x.label}：${x.message}`).join('；')}`,
+          10
+        )
+      } else {
+        message.warning(
+          `上游还没有当前版本的签名：${bad.map((x) => `${x.label}（${x.message}）`).join('；')}`,
+          10
+        )
+      }
+    } catch (e: any) {
+      message.error('同步失败：' + (e?.message || '未知错误'))
     } finally {
       setBusy('')
     }
@@ -587,7 +627,7 @@ export default function KernelPage() {
                 {pattern.items.find((x) => x.status === 'stale')?.message}
               </div>
             ) : null}
-            <div style={{ marginTop: 10 }}>
+            <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
               <Button
                 icon={<ReloadOutlined />}
                 loading={busy === 'pattern'}
@@ -595,9 +635,18 @@ export default function KernelPage() {
               >
                 重新检测
               </Button>
+              <Button
+                icon={<CloudDownloadOutlined />}
+                loading={busy === 'pattern'}
+                onClick={syncPattern}
+              >
+                从上游同步签名
+              </Button>
             </div>
             <div style={{ color: 'var(--dim)', fontSize: 11.5, marginTop: 8 }}>
               修复后要完全退出 Steam 再启动（关窗口不够，需退出托盘）。
+              <br />
+              「从上游同步签名」按当前 Steam 的 dll 哈希去上游取对应版本；上游还没发布时会明确告诉你。
             </div>
           </>
         ) : (

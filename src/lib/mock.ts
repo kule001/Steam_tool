@@ -24,6 +24,7 @@ const settings: Settings = {
   zipTemplates: [],
   hostsAccelIp: '23.52.12.176',
   manifestProvider: 'wudrm',
+  dlcScriptMode: 'auto',
   autoMeta: true,
   extraLaunchArgs: '',
   confirmDelete: true,
@@ -157,7 +158,7 @@ const toml: TomlConfig = {
   injectEnabled: false,
   injectX64: '',
   injectX86: '',
-  remoteTemplate: 'https://cdn.t6k.cn/OpenSteam001/steam-monitor/{channel}/{component}/{sha256}.toml',
+  remoteTemplate: 'https://fastly.jsdelivr.net/gh/huanyuejue/steam-monitor@main/{channel}/{component}/{sha256}.toml',
   cloudEnabled: false,
   cloudLibrary: '',
   rawText: '[manifest]\nurl = "wudrm"\n',
@@ -289,6 +290,10 @@ export const mockApi: SteamVaultApi = {
     patternStatus: async () => (await wait(), {
       okAll: true, fixable: 0, patternDir: '', summary: '签名库正常', items: [],
     }),
+    patternSync: async () => (await wait(), [
+      { key: 'steamui', label: 'steamui.dll（界面库）', ok: true, sha: 'mock', source: 'mock', message: '已从 mock 同步' },
+      { key: 'steamclient', label: 'steamclient64.dll（入库核心）', ok: true, sha: 'mock', source: 'mock', message: '已从 mock 同步' },
+    ]),
     patternRepair: async () => (await wait(), {
       okAll: true, results: [], before: { okAll: true, fixable: 0, patternDir: '', items: [], summary: '' },
       after: { okAll: true, fixable: 0, patternDir: '', items: [], summary: '' },

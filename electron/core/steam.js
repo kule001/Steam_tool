@@ -16,6 +16,76 @@ const KERNEL_FILES = [
 
 const RELEASE_API = 'https://api.github.com/repos/OpenSteam001/OpenSteamTool/releases/latest'
 
+/**
+ * GitHub API 的多个访问入口：直连 + 国内代理。
+ *
+ * 为什么需要：`api.github.com` 的**匿名请求配额只有 60 次/小时**（带 token 是 5000）。
+ * 一旦用完，直连全部返回 **403 rate limit exceeded**，于是「一键安装内核」会直接报
+ * 「未能从任何上游源取得内核包」。实测 `gh-proxy.com` 代理同一路径能正常返回 200 和正确数据，
+ * 所以这里按顺序试多个入口，谁先通用谁。
+ */
+const GH_API_HOSTS = [
+  'https://api.github.com',
+  'https://gh-proxy.com/https://api.github.com',
+  'https://gh-proxy.net/https://api.github.com',
+]
+
+/**
+ * 请求 GitHub API，自动在多个入口之间回退。
+ * @returns {Promise<{ok:boolean, res?:object, host?:string, error?:string}>}
+ */
+async function ghApiGet(apiPath, opts = {}) {
+  const { rawRequest } = require('./net')
+  const headers = Object.assign(
+    { Accept: 'application/vnd.github+json', 'User-Agent': 'SteamVault' },
+    opts.headers || {}
+  )
+  let lastErr = '未知错误'
+  for (const host of GH_API_HOSTS) {
+    try {
+      const res = await rawRequest(host + apiPath, {
+        timeout: opts.timeout || 20000,
+        headers,
+      })
+      if (res.status === 200) return { ok: true, res, host }
+      lastErr = 'HTTP ' + res.status
+      // 404 是「确实没有这个资源」，换入口也没用，直接放弃
+      if (res.status === 404) break
+      // 403/429 是配额或频率问题，继续试下一个入口
+      log('warn', `GitHub API ${host} 返回 ${res.status}，换下一个入口`)
+    } catch (e) {
+      lastErr = e.message
+    }
+  }
+  return { ok: false, error: lastErr }
+}
+
+/** 同上，但用于下载 Release 资产（二进制） */
+async function ghApiDownload(assetId, dest, opts = {}) {
+  const { rawRequest } = require('./net')
+  let lastErr = '未知错误'
+  for (const host of GH_API_HOSTS) {
+    try {
+      const res = await rawRequest(
+        `${host}/repos/${opts.repo}/releases/assets/${assetId}`,
+        {
+          timeout: opts.timeout || 300000,
+          headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
+        }
+      )
+      if (res.status === 200 && res.buffer && res.buffer.length) {
+        fs.writeFileSync(dest, res.buffer)
+        return { ok: true, host, size: res.buffer.length }
+      }
+      lastErr = 'HTTP ' + res.status
+      if (res.status === 404) break
+    } catch (e) {
+      lastErr = e.message
+    }
+  }
+  return { ok: false, error: lastErr }
+}
+
 function normalizePath(p) {
   if (!p) return ''
   let v = String(p).trim().replace(/^"|"$/g, '')
@@ -331,49 +401,22 @@ async function installKernelFromRelease(steamPath, mirrorBase) {
     log('warn', '完整内核包安装失败：' + e.message)
   }
 
-  // ② 最后才用 OpenSteamTool 官方的 Release（只有 DLL，会缺配置，仅作兜底）
-  log('info', '查询 OpenSteamTool 最新 Release…')
-  const apiUrl = mirrorBase
-    ? mirrorBase.replace(/\/$/, '') + '/repos/OpenSteam001/OpenSteamTool/releases/latest'
-    : RELEASE_API
-  const { download: dl } = require('./net')
-  const res = await dl(apiUrl, path.join(tmpDir, 'ost-release.json'))
-  const info = JSON.parse(fs.readFileSync(res.path, 'utf8'))
-  const assets = Array.isArray(info.assets) ? info.assets : []
-  const asset =
-    assets.find((a) => /Release\.zip$/i.test(a.name)) ||
-    assets.find((a) => /\.zip$/i.test(a.name)) ||
-    null
-  if (!asset) throw new Error('该 Release 中没有 zip 资产，请手动下载')
-
-  const tmpZip = path.join(tmpDir, asset.name)
-  log('info', '下载内核 ' + asset.name + ' …')
-  // 走 API 的 asset 端点而不是 browser_download_url：
-  // 国内直链（github.com/releases/download/...）基本被墙，实测 HEAD 能过、GET 被重置；
-  // 而 api.github.com 是通的，带上 Accept: application/octet-stream 就能拿到 zip（实测 46 秒 / 1.1MB）。
-  const assetApi = `https://api.github.com/repos/OpenSteam001/OpenSteamTool/releases/assets/${asset.id}`
-  let downloaded = false
-  try {
-    const res = await rawRequest(assetApi, {
-      timeout: 180000,
-      headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
-    })
-    if (res.status === 200 && res.buffer && res.buffer.length) {
-      fs.writeFileSync(tmpZip, res.buffer)
-      downloaded = true
-    }
-  } catch (e) {
-    log('warn', 'API 下载失败，改试直链：' + e.message)
-  }
-  if (!downloaded) {
-    const r = await download(asset.browser_download_url, tmpZip)
-    if (!r || !r.size) throw new Error('内核下载失败，请手动下载后用「从 zip 安装」')
-    downloaded = true
-  }
+  // ② 备选：上游维护方的 Release（只有 DLL，会缺 toml 配置）
+  //    源顺序很重要：huanyuejue（1.5.x，真正的维护方）优先，OpenSteam001（1.4.8）最后兜底。
+  //    之前固定用 OpenSteam001，等于每次失败都装 1.4.8 → 降级 → Steam 起不来。
+  log('info', '查询上游内核 Release…')
+  const up = await downloadUpstreamKernel(tmpDir)
+  if (!up) throw new Error('未能从任何上游源取得内核包，请手动下载')
+  const tmpZip = up.path
+  const asset = { id: null, name: up.name }
+  log('info', `使用上游内核 ${up.name}（${up.tag}，来自 ${up.source}）`)
   // 确认落盘（Defender 可能会短暂占用，给个存在性校验）
   if (!fs.existsSync(tmpZip)) throw new Error('内核包没有落盘：' + tmpZip)
   const result = installKernelFromZip(steamPath, tmpZip)
-  return Object.assign({ tag: info.tag_name || '', asset: asset.name, zip: tmpZip }, result)
+  if (guardDowngrade()) {
+    throw new Error(`内核被降级到 ${readDllVersion(currentDll)}（你原来的 ${currentVer} 更高），已回滚，请手动升级内核`)
+  }
+  return Object.assign({ tag: up.tag || '', asset: asset.name, zip: tmpZip, source: up.source }, result)
 }
 
 /**
@@ -413,43 +456,91 @@ function cmpVersion(a, b) {
  * 走 api.github.com 的 asset 端点（直链 github.com 被墙），实测 1.3MB 十几秒。
  */
 async function downloadBundledKernel(tmpDir) {
-  const API = 'https://api.github.com/repos/kule001/Steam_tool'
-  const { rawRequest } = require('./net')
+  const REPO = 'kule001/Steam_tool'
   let list = []
   try {
-    const res = await rawRequest(API + '/releases?per_page=8', {
-      timeout: 20000,
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SteamVault' },
-    })
-    if (res.status === 200) list = JSON.parse(res.buffer.toString('utf8'))
+    const r = await ghApiGet(`/repos/${REPO}/releases?per_page=8`)
+    if (!r.ok) {
+      log('warn', '查询内核包失败：' + r.error)
+      return null
+    }
+    list = JSON.parse(r.res.buffer.toString('utf8'))
   } catch (e) {
     log('warn', '查询内核包失败：' + e.message)
     return null
   }
   if (!Array.isArray(list)) return null
 
-  // 从新到旧找带 full.zip 的那个
+  // 收集所有带 full.zip 的候选，**按版本号从高到低排序**。
+  // 不能直接拿第一个：Release 的 assets 顺序不稳定，而且我们可能同时挂着 1.5.6 / 1.5.8 两个版本，
+  // 拿到旧的就等于又给用户降级了。
   const cands = []
   for (const rel of list) {
     for (const a of rel.assets || []) {
-      if (/OpenSteamTool-.+-full\.zip$/i.test(a.name)) cands.push({ asset: a, tag: rel.tag_name })
+      if (!/OpenSteamTool-.+-full\.zip$/i.test(a.name)) continue
+      const vm = a.name.match(/OpenSteamTool-(.+)-full\.zip$/i)
+      cands.push({ asset: a, tag: rel.tag_name, ver: vm ? vm[1] : '' })
     }
   }
   if (!cands.length) return null
+  cands.sort((a, b) => cmpVersion(b.ver, a.ver))
+  log('info', `找到内核完整包候选：${cands.map((c) => c.ver + '(' + c.tag + ')').join(', ')}`)
 
   for (const c of cands) {
     const dest = path.join(tmpDir, c.asset.name)
+    const dl = await ghApiDownload(c.asset.id, dest, { repo: REPO })
+    if (!dl.ok) {
+      log('warn', `内核包 ${c.asset.name} 下载失败：${dl.error}`)
+      continue
+    }
+    log('info', `已下载完整内核包 ${c.asset.name}（${(dl.size / 1024).toFixed(0)} KB，来源 ${dl.host}）`)
+    return { path: dest, name: c.asset.name, tag: c.tag, ver: c.ver }
+  }
+  return null
+}
+
+/**
+ * 从上游维护方的 Release 下载内核 DLL（不含 toml 配置，仅作备选）。
+ *
+ * 源的重要性：`OpenSteam001/OpenSteamTool` 不是维护方，它停在 1.4.8；
+ * 真正的维护方是 **huanyuejue/OpenSteamTool**（1.5.x），用户手上能跑的那套就是它出的。
+ * 所以备选源的顺序必须是 huanyuejue → OpenSteam001，
+ * 否则 full.zip 下载失败时就会装上 1.4.8，直接把用户的 Steam 弄崩。
+ */
+const KERNEL_UPSTREAMS = [
+  { repo: 'huanyuejue/OpenSteamTool', label: 'huanyuejue（维护方，1.5.x）' },
+  { repo: 'OpenSteam001/OpenSteamTool', label: 'OpenSteam001（旧，1.4.8）' },
+]
+
+/** 从上游拿最新的 Release.zip（只有 3 个 DLL） */
+async function downloadUpstreamKernel(tmpDir) {
+  const { rawRequest } = require('./net')
+  for (const up of KERNEL_UPSTREAMS) {
     try {
-      const res = await rawRequest(`${API}/releases/assets/${c.asset.id}`, {
-        timeout: 180000,
-        headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
-      })
-      if (res.status !== 200 || !res.buffer || !res.buffer.length) continue
-      fs.writeFileSync(dest, res.buffer)
-      log('info', `已下载完整内核包 ${c.asset.name}（${(res.buffer.length / 1024).toFixed(0)} KB）`)
-      return { path: dest, name: c.asset.name, tag: c.tag }
+      const r = await ghApiGet(`/repos/${up.repo}/releases/latest`)
+      if (!r.ok) {
+        log('warn', `${up.label} 查询失败：${r.error}`)
+        continue
+      }
+      const info = JSON.parse(r.res.buffer.toString('utf8'))
+      const asset =
+        (info.assets || []).find((a) => /Release\.zip$/i.test(a.name)) ||
+        (info.assets || []).find((a) => /win64.*\.zip$/i.test(a.name)) ||
+        (info.assets || []).find((a) => /\.zip$/i.test(a.name))
+      if (!asset) {
+        log('warn', `${up.label} 的 Release 里没有 zip 资产`)
+        continue
+      }
+      const dest = path.join(tmpDir, asset.name)
+      const dl = await ghApiDownload(asset.id, dest, { repo: up.repo })
+      if (!dl.ok) {
+        log('warn', `${up.label} 下载失败：${dl.error}`)
+        continue
+      }
+      log('info', `已从 ${up.label} 下载内核 ${info.tag_name}（${asset.name}，来源 ${dl.host}）`)
+      return { path: dest, name: asset.name, tag: info.tag_name, source: up.repo }
     } catch (e) {
-      log('warn', `内核包 ${c.asset.name} 下载失败：${e.message}`)
+      log('warn', `${up.label} 下载失败：${e.message}`)
     }
   }
   return null

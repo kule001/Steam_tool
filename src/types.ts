@@ -483,6 +483,8 @@ export interface SteamVaultApi {
   update: {
     check(silent?: boolean): Promise<UpdateState>
     download(): Promise<{ ok: boolean; error?: string }>
+    /** 取消正在进行的下载 */
+    cancel(): Promise<{ ok: boolean }>
     install(): Promise<{ ok: boolean; error?: string }>
     /** 用浏览器打开更新包下载地址（软件内下载慢时的备选） */
     openBrowser(): Promise<{ ok: boolean; url?: string }>

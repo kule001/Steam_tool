@@ -454,6 +454,7 @@ function registerIpc(getWindow) {
 
   handle('update:check', async ({ silent }) => updater.check({ silent: !!silent }))
   handle('update:download', () => updater.download())
+  handle('update:cancel', () => updater.cancel())
   handle('update:install', () => updater.quitAndInstall())
   handle('update:open-browser', () => updater.openBrowser())
   handle('update:state', () => updater.snapshot())

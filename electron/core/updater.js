@@ -35,6 +35,10 @@ if (token) {
 
 let current = null
 const listeners = new Set()
+/** 当前进行中的下载请求（用于取消） */
+let activeDownloadReq = null
+/** 用户是否已经取消，下载循环里检查它来决定是否继续 */
+let cancelFlag = false
 
 function emit(evt) {
   current = { ...(current || {}), ...evt }
@@ -107,6 +111,20 @@ async function checkViaApi() {
   }
   const hasUpdate = cmpVersion(latest, cur) > 0
   return { hasUpdate, ...lastRelease }
+}
+
+/** 取消当前下载 */
+function cancel() {
+  cancelFlag = true
+  if (activeDownloadReq) {
+    try {
+      activeDownloadReq.destroy(new Error('已取消下载'))
+    } catch (_) {}
+    activeDownloadReq = null
+  }
+  emit({ downloading: false, percent: 0, message: '已取消下载' })
+  log('info', '用户取消了更新下载')
+  return { ok: true }
 }
 
 /** 只检查，不下载 */
@@ -260,11 +278,17 @@ function downloadWithProgress(url, dest, onProgress) {
         })
         res.pipe(out)
         out.on('finish', () => {
+          activeDownloadReq = null
           out.close(() => resolve({ path: dest, size: got }))
         })
-        out.on('error', reject)
+        out.on('error', (e) => {
+          activeDownloadReq = null
+          reject(e)
+        })
       }
     )
+    activeDownloadReq = req
+    if (cancelFlag) { try { req.destroy(new Error('已取消下载')) } catch (_) {} }
     req.setTimeout(30 * 60 * 1000, () => req.destroy(new Error('下载超时')))
     req.on('error', reject)
   })
@@ -276,6 +300,8 @@ function downloadWithProgress(url, dest, onProgress) {
  */
 async function download() {
   if (!app.isPackaged) return { ok: false, error: '开发模式下不下载更新' }
+  // 每次开始都清掉上一次的取消标记
+  cancelFlag = false
 
   // 先看能不能走增量：只下载变化的文件（实测 271MB 产物 → 3.6MB）
   try {
@@ -396,4 +422,4 @@ function applyPendingUpdate(appDirOverride) {
   return require('./updateApply').applyPendingUpdate(appDir, updateDir(), (m) => log('info', m))
 }
 
-module.exports = { check, download, quitAndInstall, applyPendingUpdate, openBrowser, onChange, snapshot }
+module.exports = { check, download, cancel, quitAndInstall, applyPendingUpdate, openBrowser, onChange, snapshot }

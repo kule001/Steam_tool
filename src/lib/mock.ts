@@ -429,6 +429,7 @@ export const mockApi: SteamVaultApi = {
   update: {
     check: async () => (await wait(200), { version: '1.1.0', available: false, message: '当前已是最新版本' }),
     download: async () => (await wait(300), { ok: true }),
+    cancel: async () => (await wait(50), { ok: true }),
     install: async () => (await wait(100), { ok: true }),
     openBrowser: async () => (await wait(100), { ok: true }),
     state: async () => (await wait(50), { version: '1.1.0' }),

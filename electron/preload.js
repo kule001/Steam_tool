@@ -82,6 +82,7 @@ const api = {
   update: {
     check: (silent) => call('update:check', { silent }),
     download: () => call('update:download'),
+    cancel: () => call('update:cancel'),
     install: () => call('update:install'),
     openBrowser: () => call('update:open-browser'),
     state: () => call('update:state'),

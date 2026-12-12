@@ -203,3 +203,6 @@
 ## 1.15.10 · 2026-12-12
 
 - 修复增量更新必然回退全量的 bug：Electron 的 fs 层拦截对 *.asar 的 openSync，downloadWithProgress 用 createWriteStream 写 app.asar 时直接抛 Invalid package；改为先写 .part 再 rename（updateApply 的 copyFileSync 同样加固）
+## 1.15.11 · 2026-12-12
+
+- 更新下载体验：弹窗改为触发后立即关闭（原来 onOk 返回 Promise 会把弹窗锁住、遮罩点不动）；进度条旁新增「取消下载」，updater 增加 cancel() 并支持中断 HTTP 请求

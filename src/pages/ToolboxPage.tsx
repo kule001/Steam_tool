@@ -69,8 +69,14 @@ export default function ToolboxPage() {
             '两种方式任选：\n· 在软件内下载 —— 自动下载并解压，重启后自动替换（国内带宽较慢，约 25KB/s）\n· 用浏览器下载 —— 更快，下载完解压覆盖程序目录即可',
           okText: '在软件内下载',
           cancelText: '用浏览器下载',
-          onOk: async () => {
-            await api.update.download()
+          // 关键：onOk 不能返回 Promise。
+          // antd 的 modal.confirm 会把返回 Promise 的按钮置为 loading 并锁住整个弹窗
+          // （遮罩点不动、ESC 没用、按钮卡住），必须等 Promise 结束才恢复。
+          // 下载动辄几分钟，所以这里只「触发」下载、立即返回，进度交给页面上的进度条。
+          onOk: () => {
+            api.update.download().catch((e: any) => {
+              message.error(e?.message || '下载失败')
+            })
           },
           onCancel: async () => {
             try {
@@ -493,6 +499,22 @@ export default function ToolboxPage() {
               {upd.speed && upd.total && upd.transferred != null && upd.total > upd.transferred ? (
                 <span>剩余 {formatEta(upd.total - upd.transferred, upd.speed)}</span>
               ) : null}
+              <Button
+                size="small"
+                danger
+                type="link"
+                style={{ padding: 0, height: 'auto', fontSize: 12.5 }}
+                onClick={async () => {
+                  try {
+                    await api.update.cancel()
+                    message.info('已取消下载')
+                  } catch (e: any) {
+                    message.error(e?.message || '取消失败')
+                  }
+                }}
+              >
+                取消下载
+              </Button>
             </div>
           </div>
         )}

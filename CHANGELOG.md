@@ -146,3 +146,6 @@
 ## 1.9.3 · 2026-12-12
 
 - 修复检查更新失败：改用 api.github.com 查 releases/latest（不再依赖 app-update.yml，dir 打包不生成该文件；electron-updater 走 github.com 也不通）；下载改为打开下载页
+## 1.10.0 · 2026-12-12
+
+- 一键安装内核改为下载自研完整包（含 opensteamtool.toml + 13 个签名/IPC 配置），不再只用官方 Release 的 3 个 DLL；安装顺序：本地备份 > 完整包 > 官方兜底；从 zip 安装也支持完整包结构

@@ -210,6 +210,8 @@ function installKernelFromZip(steamPath, zipPath) {
 
   const backupDir = path.join(steamPath, 'ost-backup', 'install-' + stamp())
   const installed = []
+
+  // ① 先写 3 个 DLL（必须平铺在 Steam 根目录）
   for (const e of entries) {
     const base = path.basename(e.entryName)
     const target = path.join(steamPath, base)
@@ -223,7 +225,30 @@ function installKernelFromZip(steamPath, zipPath) {
     installed.push({ name: base, size: data.length })
     log('info', `写入内核文件 ${base}（${data.length} 字节）`)
   }
-  return { installed, backupDir: fs.existsSync(backupDir) ? backupDir : '' }
+
+  // ② 再写完整包里的配置与签名目录：`opensteamtool.toml` 和 `opensteamtool/**`
+  //
+  // 为什么必须一起装：GitHub 官方的 Release.zip 只有 3 个 DLL，不带这些 toml，
+  // 只装 DLL 的话 Steam 启动会连弹三个窗（IPC spec missing / signature file not found
+  // for steamclient64.dll / steamui.dll），hook 全部失效。
+  let extra = 0
+  for (const e of zip.getEntries()) {
+    if (e.isDirectory) continue
+    const rel = String(e.entryName).replace(/\\/g, '/')
+    const isCfg = /^opensteamtool\.toml$/i.test(rel)
+    const isUnderDir = /^opensteamtool\/.+/i.test(rel)
+    // 只接受 toml 文件，避免把日志/可执行文件带进来
+    if (!(isCfg || isUnderDir)) continue
+    if (!/\.toml$/i.test(rel)) continue
+    const target = path.join(steamPath, ...rel.split('/'))
+    if (!isInside(steamPath, target)) continue
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, e.getData())
+    extra += 1
+  }
+  if (extra) log('info', `同步签名/IPC 配置 ${extra} 个`)
+
+  return { installed, extraFiles: extra, backupDir: fs.existsSync(backupDir) ? backupDir : '' }
 }
 
 function installKernelFromDir(steamPath, srcDir) {
@@ -250,26 +275,40 @@ function installKernelFromDir(steamPath, srcDir) {
  * 从 GitHub Release 下载最新内核到临时目录后安装
  */
 async function installKernelFromRelease(steamPath, mirrorBase) {
-  // 先看本地有没有用户自己那套能跑的文件：有就恢复，别拿网上的覆盖
-  // （GitHub 最新 1.4.8 比某些用户的 1.5.6 还旧，降级会直接闪退）
+  const tmpDir = path.join(steamPath, '.ost-tmp')
+  try {
+    fs.mkdirSync(tmpDir, { recursive: true })
+  } catch (_) {}
+
+  // ① 本地有用户自己那套能跑的文件 → 直接恢复（最快，也不会降级）
   try {
     const backup = findUsableBackup(steamPath)
     if (backup) {
-      log('info', '发现本地内核备份，优先恢复：' + require('node:path').basename(backup))
+      log('info', '发现本地内核备份，优先恢复：' + path.basename(backup))
       return restoreKernelFromBackup(steamPath)
     }
   } catch (_) {}
 
+  // ② 下载我们自己发布的**完整内核包**（含 opensteamtool.toml + 签名/IPC 配置）
+  //    这是「一键装好」的正确来源：官方 Release.zip 只有 DLL，缺配置会弹三个窗
+  log('info', '查询完整内核包…')
+  try {
+    const bundled = await downloadBundledKernel(tmpDir)
+    if (bundled) {
+      const result = installKernelFromZip(steamPath, bundled.path)
+      return Object.assign({ tag: bundled.tag || '', asset: bundled.name, zip: bundled.path, source: 'bundled' }, result)
+    }
+    log('warn', '没找到完整内核包，回退到 OpenSteamTool 官方 Release')
+  } catch (e) {
+    log('warn', '完整内核包安装失败：' + e.message)
+  }
+
+  // ③ 最后才用 OpenSteamTool 官方的 Release（只有 DLL，会缺配置，仅作兜底）
   log('info', '查询 OpenSteamTool 最新 Release…')
   const apiUrl = mirrorBase
     ? mirrorBase.replace(/\/$/, '') + '/repos/OpenSteam001/OpenSteamTool/releases/latest'
     : RELEASE_API
   const { download: dl } = require('./net')
-  // 临时文件放在 Steam 目录下的 .ost-tmp：
-  // %TEMP% 里的 OpenSteamTool zip 会被 Defender 判为威胁直接隔离（实测 4 次），
-  // 而 Steam 目录是纯英文路径、可以加排除项，放这里就不会被动。
-  const tmpDir = path.join(steamPath, '.ost-tmp')
-  fs.mkdirSync(tmpDir, { recursive: true })
   const res = await dl(apiUrl, path.join(tmpDir, 'ost-release.json'))
   const info = JSON.parse(fs.readFileSync(res.path, 'utf8'))
   const assets = Array.isArray(info.assets) ? info.assets : []
@@ -336,13 +375,65 @@ function cmpVersion(a, b) {
 }
 
 /**
+ * 下载我们自己在 Steam_tool Release 里放好的**完整内核包**（`OpenSteamTool-<ver>-full.zip`）。
+ *
+ * 为什么要自己放一份：GitHub 官方的 `OpenSteamTool-x.y.z-Release.zip` **只有 3 个 DLL**，
+ * 不含 `opensteamtool.toml` 和 `opensteamtool/{ipc,pattern}/**` 这些签名与 IPC 配置，
+ * 只装 DLL 的话 Steam 启动会连弹三个窗（IPC spec missing、steamclient64/steamui 签名缺失），
+ * 所有 hook 都失效。我们这份是从**能正常工作的机器**上原样打包的，一次装全。
+ *
+ * 走 api.github.com 的 asset 端点（直链 github.com 被墙），实测 1.3MB 十几秒。
+ */
+async function downloadBundledKernel(tmpDir) {
+  const API = 'https://api.github.com/repos/kule001/Steam_tool'
+  const { rawRequest } = require('./net')
+  let list = []
+  try {
+    const res = await rawRequest(API + '/releases?per_page=8', {
+      timeout: 20000,
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'SteamVault' },
+    })
+    if (res.status === 200) list = JSON.parse(res.buffer.toString('utf8'))
+  } catch (e) {
+    log('warn', '查询内核包失败：' + e.message)
+    return null
+  }
+  if (!Array.isArray(list)) return null
+
+  // 从新到旧找带 full.zip 的那个
+  const cands = []
+  for (const rel of list) {
+    for (const a of rel.assets || []) {
+      if (/OpenSteamTool-.+-full\.zip$/i.test(a.name)) cands.push({ asset: a, tag: rel.tag_name })
+    }
+  }
+  if (!cands.length) return null
+
+  for (const c of cands) {
+    const dest = path.join(tmpDir, c.asset.name)
+    try {
+      const res = await rawRequest(`${API}/releases/assets/${c.asset.id}`, {
+        timeout: 180000,
+        headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
+      })
+      if (res.status !== 200 || !res.buffer || !res.buffer.length) continue
+      fs.writeFileSync(dest, res.buffer)
+      log('info', `已下载完整内核包 ${c.asset.name}（${(res.buffer.length / 1024).toFixed(0)} KB）`)
+      return { path: dest, name: c.asset.name, tag: c.tag }
+    } catch (e) {
+      log('warn', `内核包 ${c.asset.name} 下载失败：${e.message}`)
+    }
+  }
+  return null
+}
+
+/**
  * 从 ost-backup 里找一份可用的旧内核（含全部 3 个 DLL 的目录），**取版本号最高的那份**。
  *
  * 为什么要这个：GitHub 上最新的 1.4.8 比某些用户正在用的 1.5.6 还旧，
  * 盲目装 latest 会**降级**，而旧版内核和当前 Steam 不一定兼容 → 启动直接闪退。
  * 所以先看用户自己那套能跑的文件，按版本号挑最高的恢复，不要拿网上的覆盖。
- */
-function findUsableBackup(steamPath) {
+ */function findUsableBackup(steamPath) {
   const root = path.join(steamPath, 'ost-backup')
   if (!fs.existsSync(root)) return null
   let dirs = []
@@ -642,6 +733,7 @@ async function restartSteam(steamPath, args = []) {
 }
 
 module.exports = {
+  downloadBundledKernel,
   findUsableBackup,
   restoreKernelFromBackup,
   KERNEL_FILES,

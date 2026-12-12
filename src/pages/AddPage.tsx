@@ -8,6 +8,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons'
 import { useAppStore } from '../store/appStore'
+import DlcPickerModal, { type DlcPickerData } from '../components/DlcPickerModal'
 import { api } from '../lib/bridge'
 import { installApp, reportOutcome } from '../lib/install'
 import { hueOf } from '../lib/format'
@@ -46,6 +47,8 @@ export default function AddPage() {
   const [loadingPage, setLoadingPage] = useState(false)
   const [adding, setAdding] = useState('')
   const [withDlc, setWithDlc] = useState(false)
+  const [dlcPick, setDlcPick] = useState<{ data: DlcPickerData | null; loading: boolean } | null>(null)
+  const [dlcBusy, setDlcBusy] = useState(false)
   const [jumpText, setJumpText] = useState('')
   /** 封面缓存版本号：预取完成后 +1，触发卡片重渲染去命中 svcover:// */
   const [cacheTick, setCacheTick] = useState(0)
@@ -140,12 +143,62 @@ export default function AddPage() {
 
   /** 一键入库（共用逻辑，DLC 会自动转主游戏、无清单时用最小脚本） */
   const quickInstall = async (appId: string, includeDlc: boolean) => {
+    // 勾了「一并添加全部 DLC」→ 直接全部入库，不弹勾选窗
+    if (includeDlc) {
+      setAdding(appId)
+      try {
+        const outcome = await installApp(appId, true)
+        reportOutcome(outcome, message)
+      } finally {
+        setAdding('')
+      }
+      return
+    }
+
+    // 没勾 → 先查 DLC 列表，有就弹窗让用户挑要一并入库哪些
     setAdding(appId)
+    setDlcPick({ data: null, loading: true })
     try {
-      const outcome = await installApp(appId, includeDlc)
+      const dl = await api.dlc.list(appId)
+      if (!dl.dlcs?.length) {
+        setDlcPick(null)
+        const outcome = await installApp(appId, false)
+        reportOutcome(outcome, message)
+        return
+      }
+      setDlcPick({ data: { appId: dl.appId, name: dl.name, nameZh: dl.nameZh, dlcs: dl.dlcs }, loading: false })
+    } catch (e: any) {
+      // 查不到 DLC 列表也要能正常入本体
+      setDlcPick(null)
+      const outcome = await installApp(appId, false)
       reportOutcome(outcome, message)
     } finally {
       setAdding('')
+    }
+  }
+
+  /** 勾完 DLC：入本体 + 入选中的 DLC */
+  const confirmDlc = async (ids: string[]) => {
+    const picked = dlcPick?.data
+    setDlcPick(null)
+    if (!picked) return
+    setDlcBusy(true)
+    try {
+      const outcome = await installApp(picked.appId, false)
+      reportOutcome(outcome, message)
+      if (ids.length) {
+        try {
+          const d = await api.dlc.install(picked.appId, ids)
+          message.success(
+            `另入库 ${d.done.length} 个 DLC${d.failed.length ? `（${d.failed.length} 个失败）` : ''}`,
+            5
+          )
+        } catch (e: any) {
+          message.error('DLC 入库失败：' + (e?.message || '未知错误'))
+        }
+      }
+    } finally {
+      setDlcBusy(false)
     }
   }
 
@@ -405,6 +458,16 @@ export default function AddPage() {
         热门推荐来自 Steam 商店精选接口，「全部游戏」用本地名称索引（离线也能翻），
         封面优先取 Steam 客户端本地缓存，取不到再走网络。
       </div>
+
+      <DlcPickerModal
+        open={!!dlcPick}
+        loading={dlcBusy || !!dlcPick?.loading}
+        data={dlcPick?.data || null}
+        onCancel={() => {
+          setDlcPick(null)
+        }}
+        onOk={confirmDlc}
+      />
     </div>
   )
 }

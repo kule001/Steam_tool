@@ -14,6 +14,7 @@ import {
 } from 'antd'
 import { DeleteOutlined, PlusOutlined, SearchOutlined, ThunderboltOutlined, UploadOutlined } from '@ant-design/icons'
 import { useAppStore } from '../store/appStore'
+import DlcPickerModal, { type DlcPickerData } from './DlcPickerModal'
 import { api } from '../lib/bridge'
 import { installApp, reportOutcome } from '../lib/install'
 import type { Depot, Entry, ParsedLua, SearchHit } from '../types'
@@ -94,6 +95,7 @@ export default function AddDrawer() {
   const [searching, setSearching] = useState(false)
   const [adding, setAdding] = useState('')
   const [withDlc, setWithDlc] = useState(false)
+  const [dlcPick, setDlcPick] = useState<{ data: DlcPickerData | null; loading: boolean } | null>(null)
 
   // 名称搜索（防抖）
   useEffect(() => {
@@ -162,6 +164,25 @@ export default function AddDrawer() {
       message.warning('请输入至少一个 AppID')
       return
     }
+    // 单个 AppID 且没勾「全部 DLC」→ 先弹窗让用户挑要一并入库哪些 DLC
+    if (!withDlc && ids.length === 1) {
+      const one = ids[0]
+      setDlcPick({ data: null, loading: true })
+      try {
+        const dl = await api.dlc.list(one)
+        if (dl.dlcs?.length) {
+          setDlcPick({
+            data: { appId: dl.appId, name: dl.name, nameZh: dl.nameZh, dlcs: dl.dlcs },
+            loading: false,
+          })
+          return
+        }
+      } catch (_) {
+        // 查不到就照常入库本体
+      }
+      setDlcPick(null)
+    }
+
     setSaving(true)
     let ok = 0
     const errors: string[] = []
@@ -232,12 +253,37 @@ export default function AddDrawer() {
     if (!errors.length) closeAdd()
   }
 
+  /** 勾完 DLC：入本体 + 入选中的 DLC */
+  const confirmDlcPick = async (dlcIds: string[]) => {
+    const picked = dlcPick?.data
+    setDlcPick(null)
+    if (!picked) return
+    setSaving(true)
+    try {
+      const r = await api.online.fetchLua(picked.appId)
+      await api.library.importText(r.text, `${picked.appId}.lua`)
+      if (dlcIds.length) {
+        const d = await api.dlc.install(picked.appId, dlcIds)
+        message.success(
+          `${picked.appId} 已入库，另入库 ${d.done.length} 个 DLC${d.failed.length ? `（${d.failed.length} 个失败）` : ''}`,
+          6
+        )
+      } else {
+        message.success(`${picked.appId} 已入库`)
+      }
+      await useAppStore.getState().loadItems()
+    } catch (e: any) {
+      message.error(e?.message || '入库失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const parseRaw = async () => {
     if (!rawText.trim()) {
       message.warning('请先粘贴 Lua 内容')
       return
-    }
-    try {
+    }    try {
       const r = await api.lua.parseText(rawText, '')
       setParsed(r.parsed)
       if (!r.parsed.appId) message.warning('未识别到主 AppID，请检查脚本')
@@ -304,6 +350,7 @@ export default function AddDrawer() {
   }
 
   return (
+    <>
     <Drawer
       title="入库"
       open={open}
@@ -607,5 +654,16 @@ export default function AddDrawer() {
         </div>
       )}
     </Drawer>
+
+    <DlcPickerModal
+      open={!!dlcPick}
+      loading={saving || !!dlcPick?.loading}
+      data={dlcPick?.data || null}
+      onCancel={() => {
+        setDlcPick(null)
+      }}
+      onOk={confirmDlcPick}
+    />
+    </>
   )
 }

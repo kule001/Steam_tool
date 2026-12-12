@@ -4,6 +4,7 @@ import { CopyOutlined, DeleteOutlined, FolderOpenOutlined, PlusOutlined, SaveOut
 import { useAppStore } from '../store/appStore'
 import { api } from '../lib/bridge'
 import { coverUrl, formatBytes, formatDateTime, hueOf } from '../lib/format'
+import type { LibItem } from '../types'
 import type { Depot, Entry } from '../types'
 
 export default function EntryDrawer() {
@@ -85,20 +86,48 @@ export default function EntryDrawer() {
     }
   }
 
-  const remove = () => {
+  const remove = async () => {
+    // 取消本体入库时连带移除它下面的 DLC（DLC 依附本体，本体没了留着也没意义）
+    let linked: LibItem[] = []
+    try {
+      const r = await api.library.list()
+      linked = (r.items || []).filter(
+        (x) => x.isDlc && String(x.parentAppId || '') === String(item.appId)
+      )
+    } catch (_) {}
+
     modal.confirm({
       title: `删除「${item.name || 'AppID ' + item.appId}」的 lua？`,
-      content: `文件 ${item.fileName || item.appId + '.lua'} 将被删除，索引保留可恢复。`,
+      content: (
+        <div>
+          <div>文件 {item.fileName || item.appId + '.lua'} 将被删除，索引保留可恢复。</div>
+          {linked.length ? (
+            <div style={{ marginTop: 6, color: 'var(--warn, #d9a441)' }}>
+              同时会移除它下面的 {linked.length} 个 DLC：
+              {linked
+                .slice(0, 3)
+                .map((d) => d.name || d.appId)
+                .join('、')}
+              {linked.length > 3 ? ' 等' : ''}
+            </div>
+          ) : null}
+        </div>
+      ),
       okText: '删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: async () => {
         try {
           await api.library.remove(item.appId, false)
+          for (const d of linked) {
+            try {
+              await api.library.remove(d.appId, false)
+            } catch (_) {}
+          }
           await loadItems()
           await refreshEnv()
           closeDetail()
-          message.success('已删除')
+          message.success(linked.length ? `已删除，连带移除 ${linked.length} 个 DLC` : '已删除')
         } catch (e: any) {
           message.error(e?.message || '删除失败')
         }

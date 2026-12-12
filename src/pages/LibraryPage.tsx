@@ -304,13 +304,29 @@ export default function LibraryPage() {
     }
   }
 
-  const removeItem = (item: LibItem) => {
+  const removeItem = (item: LibItem, opts?: { withDlcs?: boolean }) => {
     let purge = false
+    // 取消本体入库时，连带把它下面的 DLC 一起移除（DLC 依附于本体，
+    // 本体没了 DLC 的 lua 留着也没意义，还会在库里留一堆孤儿条目）。
+    const linkedDlcs =
+      opts && opts.withDlcs
+        ? items.filter((x) => x.isDlc && String(x.parentAppId || '') === String(item.appId))
+        : []
     modal.confirm({
       title: `从库中移除「${item.name || 'AppID ' + item.appId}」？`,
       content: (
         <div>
           <div>将删除 {item.fileName || item.appId + '.lua'}。</div>
+          {linkedDlcs.length ? (
+            <div style={{ marginTop: 6, color: 'var(--warn, #d9a441)' }}>
+              同时会移除它下面的 {linkedDlcs.length} 个 DLC：
+              {linkedDlcs
+                .slice(0, 3)
+                .map((d) => d.name || d.appId)
+                .join('、')}
+              {linkedDlcs.length > 3 ? ' 等' : ''}
+            </div>
+          ) : null}
           <Checkbox
             style={{ marginTop: 8 }}
             onChange={(e) => {
@@ -327,9 +343,17 @@ export default function LibraryPage() {
       onOk: async () => {
         try {
           await api.library.remove(item.appId, purge)
+          for (const d of linkedDlcs) {
+            try {
+              await api.library.remove(d.appId, purge)
+            } catch (_) {
+              /* 单个 DLC 删不掉不影响本体移除 */
+            }
+          }
           await loadItems()
           await useAppStore.getState().refreshEnv()
-          message.success(purge ? '已彻底删除' : '已移除，Steam 会自动热重载')
+          const extra = linkedDlcs.length ? `，连带移除 ${linkedDlcs.length} 个 DLC` : ''
+          message.success(purge ? `已彻底删除${extra}` : `已移除${extra}，Steam 会自动热重载`)
         } catch (e: any) {
           message.error(e?.message || '删除失败')
         }
@@ -432,11 +456,22 @@ export default function LibraryPage() {
   const batchRemove = () => {
     if (!selected.length) return
     let purge = false
+    // 选中的本体，其连带 DLC 也一并移除
+    const selectedSet = new Set(selected.map(String))
+    const linkedDlcs = items.filter(
+      (x) => x.isDlc && String(x.parentAppId || '') !== '' && selectedSet.has(String(x.parentAppId))
+    )
+    const extraCount = linkedDlcs.filter((d) => !selectedSet.has(String(d.appId))).length
     modal.confirm({
       title: `批量移除 ${selected.length} 个条目？`,
       content: (
         <div>
           <div>只删除对应的 lua 文件，索引记录保留（可在卡片上「重新写入」恢复）。</div>
+          {extraCount ? (
+            <div style={{ marginTop: 6, color: 'var(--warn, #d9a441)' }}>
+              其中包含本体条目，会连带移除 {extraCount} 个 DLC。
+            </div>
+          ) : null}
           <Checkbox
             style={{ marginTop: 8 }}
             onChange={(e) => {
@@ -456,10 +491,17 @@ export default function LibraryPage() {
             await api.library.remove(id, purge)
           } catch (_) {}
         }
+        for (const d of linkedDlcs) {
+          if (selectedSet.has(String(d.appId))) continue
+          try {
+            await api.library.remove(d.appId, purge)
+          } catch (_) {}
+        }
         setSelected([])
         await loadItems()
         await useAppStore.getState().refreshEnv()
-        message.success(purge ? '已批量彻底删除' : '已批量移除')
+        const extra = extraCount ? `，连带移除 ${extraCount} 个 DLC` : ''
+        message.success(purge ? `已批量彻底删除${extra}` : `已批量移除${extra}`)
       },
     })
   }
@@ -603,7 +645,7 @@ export default function LibraryPage() {
                   mirror={mirror}
                   selected={selected.includes(g.root.appId)}
                   onOpen={(it) => openDetail(it.appId)}
-                  onRemove={removeItem}
+                  onRemove={(it) => removeItem(it, { withDlcs: true })}
                   onRestore={restoreItem}
                   onPurge={purgeItem}
                   onToggle={toggleSelect}

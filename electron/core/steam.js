@@ -280,17 +280,9 @@ async function installKernelFromRelease(steamPath, mirrorBase) {
     fs.mkdirSync(tmpDir, { recursive: true })
   } catch (_) {}
 
-  // ① 本地有用户自己那套能跑的文件 → 直接恢复（最快，也不会降级）
-  try {
-    const backup = findUsableBackup(steamPath)
-    if (backup) {
-      log('info', '发现本地内核备份，优先恢复：' + path.basename(backup))
-      return restoreKernelFromBackup(steamPath)
-    }
-  } catch (_) {}
-
-  // ② 下载我们自己发布的**完整内核包**（含 opensteamtool.toml + 签名/IPC 配置）
-  //    这是「一键装好」的正确来源：官方 Release.zip 只有 DLL，缺配置会弹三个窗
+  // ① 从我们自己的 Release 下载**完整内核包**（含 opensteamtool.toml + 签名/IPC 配置）
+  //    这是「一键装好」的正确来源：官方 Release.zip 只有 3 个 DLL，缺配置会弹三个窗
+  //    用户要求：只从网上取正确的内核，不再从本地备份还原
   log('info', '查询完整内核包…')
   try {
     const bundled = await downloadBundledKernel(tmpDir)
@@ -303,7 +295,7 @@ async function installKernelFromRelease(steamPath, mirrorBase) {
     log('warn', '完整内核包安装失败：' + e.message)
   }
 
-  // ③ 最后才用 OpenSteamTool 官方的 Release（只有 DLL，会缺配置，仅作兜底）
+  // ② 最后才用 OpenSteamTool 官方的 Release（只有 DLL，会缺配置，仅作兜底）
   log('info', '查询 OpenSteamTool 最新 Release…')
   const apiUrl = mirrorBase
     ? mirrorBase.replace(/\/$/, '') + '/repos/OpenSteam001/OpenSteamTool/releases/latest'
@@ -488,16 +480,39 @@ function restoreKernelFromBackup(steamPath) {
 
 function uninstallKernel(steamPath) {
   if (!isSteamDir(steamPath)) throw new Error('Steam 目录无效')
-  const backupDir = path.join(steamPath, 'ost-backup', 'uninstall-' + stamp())
-  const moved = []
+  // 用户要求：卸载 = 彻底删除，不再留备份副本
+  const removed = []
+  const failed = []
   for (const k of KERNEL_FILES) {
     const f = path.join(steamPath, k.name)
     if (!fs.existsSync(f)) continue
-    fs.mkdirSync(backupDir, { recursive: true })
-    fs.renameSync(f, path.join(backupDir, k.name))
-    moved.push(k.name)
+    try {
+      fs.unlinkSync(f)
+      removed.push(k.name)
+    } catch (e) {
+      failed.push(k.name)
+    }
   }
-  return { moved, backupDir }
+  // 顺手清掉历史备份目录（里面也是内核文件）
+  let backupRemoved = 0
+  const backupRoot = path.join(steamPath, 'ost-backup')
+  try {
+    if (fs.existsSync(backupRoot)) {
+      for (const name of fs.readdirSync(backupRoot)) {
+        const d = path.join(backupRoot, name)
+        try {
+          fs.rmSync(d, { recursive: true, force: true })
+          backupRemoved += 1
+        } catch (_) {}
+      }
+      try {
+        fs.rmdirSync(backupRoot)
+      } catch (_) {}
+    }
+  } catch (_) {}
+
+  log('info', `内核已卸载：删除 ${removed.length} 个文件，清理备份目录 ${backupRemoved} 个`)
+  return { removed, failed, backupRemoved, backupDir: '' }
 }
 
 /* --------------------------- 权限与进程 --------------------------- */

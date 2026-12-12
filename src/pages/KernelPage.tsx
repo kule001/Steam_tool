@@ -194,7 +194,7 @@ export default function KernelPage() {
   const uninstall = () => {
     modal.confirm({
       title: '卸载内核？',
-      content: '三个 DLL 会被移动到 <Steam>/ost-backup/uninstall-时间戳 目录，不会直接删除，可手动还原。',
+      content: '会彻底删除 Steam 目录下的三个内核 DLL（OpenSteamTool.dll / dwmapi.dll / xinput1_4.dll），并清理历史备份目录，无法还原。需要时可重新下载安装。',
       okText: '卸载',
       okButtonProps: { danger: true },
       cancelText: '取消',
@@ -453,7 +453,7 @@ export default function KernelPage() {
           <Button icon={<ImportOutlined />} loading={busy === 'zip'} onClick={installZip}>
             从 zip 安装
           </Button>
-          <Tooltip title="把三个 DLL 移到 ost-backup 目录">
+          <Tooltip title="彻底删除三个内核 DLL，不留备份">
             <Button danger icon={<PoweroffOutlined />} loading={busy === 'uninstall'} onClick={uninstall}>
               卸载内核
             </Button>

@@ -128,8 +128,11 @@ async function check({ silent = false } = {}) {
       emit({
         checking: false,
         available: true,
-        version: r.latest,
-        current: r.current,
+        // version 一律表示「当前运行版本」，latest 才是线上最新版本。
+        // 之前这里写成 version: r.latest，又被 ...snapshot() 里的 version 覆盖回当前版本，
+        // 结果弹窗把当前版本当新版本显示（1.14 的用户看到「发现新版本 1.14」）。
+        version: r.current,
+        latest: r.latest,
         url: r.url,
         notes: r.notes,
         message: `发现新版本 ${r.latest}`,
@@ -138,7 +141,20 @@ async function check({ silent = false } = {}) {
       log('info', `已是最新版本：${r.current}（线上 ${r.latest}）`)
       emit({ checking: false, available: false, version: r.current, message: '当前已是最新版本' })
     }
-    return { ok: true, via: 'api', ...r, ...snapshot() }
+    const snap = snapshot()
+    return {
+      ...snap,
+      ok: true,
+      via: 'api',
+      version: r.current, // 当前运行版本
+      latest: r.latest, // 线上最新版本
+      url: r.url,
+      notes: r.notes,
+      // 有没有新版本由 hasUpdate 决定，不能硬编码 true
+      available: !!r.hasUpdate,
+      asset: r.asset,
+      message: r.hasUpdate ? `发现新版本 ${r.latest}` : '当前已是最新版本',
+    }
   } catch (e) {
     log('warn', 'API 检查更新失败，改试 electron-updater：' + (e && e.message))
   }

@@ -76,7 +76,10 @@ export interface DlcInstallResult {
 }
 
 export interface UpdateState {
+  /** 当前运行版本 */
   version?: string
+  /** 线上最新版本（检查到新版本时才有） */
+  latest?: string
   checking?: boolean
   available?: boolean
   downloading?: boolean

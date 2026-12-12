@@ -63,8 +63,9 @@ export default function ToolboxPage() {
         message.info('开发模式下不检查更新')
       } else if (r?.available) {
         modal.confirm({
-          title: `发现新版本 ${r.version}`,
+          title: `发现新版本 ${r.latest || r.version || ''}`,
           content:
+            `当前 ${r.version || '—'} → 最新 ${r.latest || '—'}\n\n` +
             '两种方式任选：\n· 在软件内下载 —— 自动下载并解压，重启后自动替换（国内带宽较慢，约 25KB/s）\n· 用浏览器下载 —— 更快，下载完解压覆盖程序目录即可',
           okText: '在软件内下载',
           cancelText: '用浏览器下载',

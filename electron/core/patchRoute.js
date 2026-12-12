@@ -29,21 +29,31 @@ function createPatchRoute(deps) {
       return null
     }
 
-    const patchAsset = assets.find((a) => /^patch-.*\.json$/i.test(a.name))
-    if (!patchAsset) return null
+    // 2) 找出所有补丁清单，挑「基线正好等于当前版本」的那个
+    //    一次发布可能同时挂多个补丁（1.15.0→1.15.2、1.15.1→1.15.2），
+    //    只取第一个会漏掉一部分用户，所以这里遍历匹配。
+    const patchAssets = assets.filter((a) => /^patch-.*\.json$/i.test(a.name))
+    if (!patchAssets.length) return null
 
-    // 2) 下补丁清单
     let doc = null
-    try {
-      const r = await rawRequest(repoApi + '/releases/assets/' + patchAsset.id, {
-        timeout: 30000,
-        headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
-      })
-      if (r.status !== 200) return null
-      doc = JSON.parse(r.buffer.toString('utf8'))
-    } catch (_) {
-      return null
+    for (const pa of patchAssets) {
+      try {
+        const r = await rawRequest(repoApi + '/releases/assets/' + pa.id, {
+          timeout: 30000,
+          headers: { Accept: 'application/octet-stream', 'User-Agent': 'SteamVault' },
+        })
+        if (r.status !== 200) continue
+        const cand = JSON.parse(r.buffer.toString('utf8'))
+        if (patch.canUsePatch(cur, cand)) {
+          doc = cand
+          log('info', '命中补丁 ' + pa.name)
+          break
+        }
+      } catch (_) {
+        // 单个补丁坏了不影响试下一个
+      }
     }
+    if (!doc) return null
 
     // 3) 能不能用这个补丁
     if (!patch.canUsePatch(cur, doc)) {

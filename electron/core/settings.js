@@ -11,13 +11,19 @@ const DEFAULTS = {
   // 另外本地缓存（Steam 客户端下载好的图）会优先使用，这里只是没装到本机的兜底。
   coverMirror: 'https://media.steampowered.com/steam/apps/{appid}/header.jpg',
   // 在线清单源：给定 appid 直接返回可用的 lua 脚本（按顺序尝试，取第一个有效结果）
-  // 前三条是 GitHub 清单仓库（一分支一 AppID），走 jsDelivr 国内可用节点；
-  // 后两条是网页版清单生成站，作为跨后端兜底（未收录时会返回全 0 占位脚本，程序会自动跳过）。
-  // 顺序很重要：API 型源对新游覆盖最好（实测 maniluahub 有 MOONWRIGHT 等 2026 新游，
-  // jsdelivr 的 GitHub 镜像还没索引），所以放在前面，命中就停，少发无用请求。
+  //
+  // 顺序原则（2026-12-13 全源实测后重排）：
+  //   ① 先 API 型（maniluahub / steamtools.games）—— 新游覆盖最好，实测只有它们有 2026 新作；
+  //      命中就停，避免后面几个源空转。
+  //   ② 再 GitHub 镜像 —— 老游戏最全、速度最快。fastly 节点实测 0.47s（gcore 1.2s），
+  //      jsd.onmicrosoft 0.87s，都放前面；同仓库的 gh-proxy 候选由 expandUrlCandidates 自动展开，
+  //      **不要**把 gh-proxy.org 系列重复写进这里（写了反而多打一次）。
+  //   ③ jsdelivr 主域 cdn.jsdelivr.net 实测 ECONNRESET，不要用。
   luaTemplates: [
     'https://maniluahub.com/api/files/{appid}/lua',
     'https://steamtools.games/api/files/{appid}/lua',
+    'https://fastly.jsdelivr.net/gh/SSMG64/ManifestHub2@{appid}/{appid}.lua',
+    'https://jsd.onmicrosoft.cn/gh/SSMG64/ManifestHub2@{appid}/{appid}.lua',
     'https://gcore.jsdelivr.net/gh/SSMG64/ManifestHub2@{appid}/{appid}.lua',
     'https://gcore.jsdelivr.net/gh/steamtools-games/ManifestHub3@{appid}/{appid}.lua',
     'https://gcore.jsdelivr.net/gh/zhouchentao666/ManifestHubFork@{appid}/{appid}.lua',

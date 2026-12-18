@@ -301,12 +301,24 @@ export interface BackupInfo {
   mtime: number
 }
 
-export interface ImportResult {
-  file: string
+export interface ImportResult {  file: string
   appId?: string
   ok: boolean
   error?: string
   depots?: number
+}
+
+/** 一条票据（appTicket / eTicket 都是十六进制串） */
+export interface TicketRow {
+  appId: string
+  appTicket: string
+  eTicket: string
+}
+
+export interface TicketImportResult {
+  done: Array<{ appId: string; name: string; appTicket: number; eTicket: number; file: string }>
+  missing: Array<{ appId: string; reason: string }>
+  warnings: string[]
 }
 
 export interface SaveResult {
@@ -348,6 +360,15 @@ export interface SteamVaultApi {
     importFiles(paths: string[]): Promise<{ results: ImportResult[] }>
     importText(text: string, fileName: string): Promise<{ appId: string; item: LibItem; filePath: string }>
     pickAndImport(): Promise<{ results: ImportResult[] }>
+  }
+  /** D 加密 / SteamStub 票据（appTicket / eTicket） */
+  tickets: {
+    parse(text: string): Promise<{ list: TicketRow[]; warnings: string[] }>
+    import(text?: string, list?: TicketRow[]): Promise<TicketImportResult>
+    importFile(filePath: string): Promise<TicketImportResult & { file: string }>
+    pick(): Promise<{ canceled: boolean; filePath: string }>
+    export(appIds?: string[]): Promise<{ text: string; count: number }>
+    saveExport(appIds?: string[]): Promise<{ canceled: boolean; filePath?: string; count?: number }>
   }
   genres: {
     /** 分类列表（动作 / 冒险 / 角色扮演 …） */
@@ -513,6 +534,12 @@ export interface SteamVaultApi {
     patch(patch: Partial<Settings>): Promise<Settings>
     defaults(): Promise<Settings>
   }
+  /** 在线清单源连通性测试 */
+  sources: {
+    probe(templates: string[] | string, apps?: string[]): Promise<SourceProbeResult>
+    /** 恢复内置推荐源并落盘 */
+    restore(): Promise<{ luaTemplates: string[]; count: number }>
+  }
   shell: {
     openPath(target: 'steam' | 'lua' | 'toml' | 'data' | 'backup'): Promise<OpenPathResult>
     reveal(filePath: string): Promise<boolean>
@@ -566,4 +593,27 @@ export interface PatternRepairResult {
   before: PatternStatus
   after: PatternStatus
   results: Array<{ key: string; ok: boolean; changed?: number; message?: string }>
+}
+
+/** 在线源连通性测试结果 */
+export interface SourceProbeResult {
+  items: Array<{
+    template: string
+    level: 'ok' | 'empty' | 'miss' | 'fail'
+    detail: string
+    results: Array<{
+      appId: string
+      url: string
+      status: number
+      ms: number
+      level: 'ok' | 'empty' | 'miss' | 'fail'
+      detail: string
+      bytes?: number
+    }>
+  }>
+  summary: string
+  ok: number
+  empty: number
+  fail: number
+  probeApps: string[]
 }

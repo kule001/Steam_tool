@@ -14,10 +14,10 @@ import {
   Switch,
   Tag,
 } from 'antd'
-import { FolderOpenOutlined, LinkOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons'
+import { ApiOutlined, FolderOpenOutlined, LinkOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons'
 import { useAppStore } from '../store/appStore'
 import { api } from '../lib/bridge'
-import type { TomlConfig } from '../types'
+import type { TomlConfig, SourceProbeResult } from '../types'
 
 const PROVIDERS = [
   { value: 'wudrm', label: 'WUDRM（国内推荐）' },
@@ -59,6 +59,48 @@ export default function ConfigPage() {
   const [zipSources, setZipSources] = useState('')
   const [mirror, setMirror] = useState('')
   const [launchArgs, setLaunchArgs] = useState('')
+  const [probing, setProbing] = useState(false)
+  const [probeResult, setProbeResult] = useState<SourceProbeResult | null>(null)
+  const [restoringSources, setRestoringSources] = useState(false)
+
+  /** 一键恢复内置推荐源：直接落盘，不必再点「保存配置」 */
+  const doRestoreSources = async () => {
+    setRestoringSources(true)
+    try {
+      const r = await api.sources.restore()
+      setSources((r.luaTemplates || []).join('\n'))
+      setProbeResult(null)
+      // 同步刷新全局 settings（refreshEnv 会带回最新 settings），
+      // 否则下面的 useEffect 会用旧值把文本框盖回去
+      await refreshEnv()
+      message.success(`已恢复 ${r.count} 个推荐源并保存`)
+    } catch (e: any) {
+      message.error('恢复失败：' + (e?.message || '未知错误'))
+    } finally {
+      setRestoringSources(false)
+    }
+  }
+
+  /** 测试文本框里当前这些源的连通性（不必先保存） */
+  const doProbeSources = async () => {
+    const list = sources.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+    if (!list.length) {
+      message.warning('先填几个在线源再测')
+      return
+    }
+    setProbing(true)
+    setProbeResult(null)
+    try {
+      const r = await api.sources.probe(list)
+      setProbeResult(r)
+      if (r.fail) message.warning(`${r.fail} 个源连接失败，看下面的结果`)
+      else message.success(`${r.ok} 个源可用`)
+    } catch (e: any) {
+      message.error('测试失败：' + (e?.message || '未知错误'))
+    } finally {
+      setProbing(false)
+    }
+  }
 
   useEffect(() => {
     void loadConfig()
@@ -272,6 +314,24 @@ export default function ConfigPage() {
           <Button size="small" type="text" onClick={() => setSources('')}>
             清空
           </Button>
+          <Button
+            size="small"
+            icon={<ApiOutlined />}
+            loading={probing}
+            onClick={doProbeSources}
+            disabled={!sources.trim()}
+          >
+            测试连通性
+          </Button>
+          <Button
+            size="small"
+            icon={<UndoOutlined />}
+            loading={restoringSources}
+            onClick={doRestoreSources}
+            title="恢复成软件内置的推荐源，并立即保存（误删后点这个）"
+          >
+            恢复默认源
+          </Button>
         </Space>
         <Input.TextArea
           rows={4}
@@ -284,6 +344,54 @@ export default function ConfigPage() {
           className="sv-mono"
           style={{ fontSize: 12 }}
         />
+
+        {probeResult ? (
+          <div className="sv-panel" style={{ marginTop: 10, padding: 10, background: 'var(--panel-2, #141a22)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <span style={{ fontWeight: 600 }}>连通性结果</span>
+              <span className="sv-hint">{probeResult.summary}</span>
+              <span className="sv-hint" style={{ marginLeft: 'auto' }}>
+                测试 AppID：{probeResult.probeApps.join('、')}（不代表你实际入库的游戏）
+              </span>
+              <Button size="small" type="text" onClick={() => setProbeResult(null)}>收起</Button>
+            </div>
+            {probeResult.items.map((it, idx) => (
+              <div
+                key={idx}
+                style={{
+                  display: 'flex',
+                  gap: 8,
+                  alignItems: 'flex-start',
+                  padding: '5px 0',
+                  borderTop: '1px solid var(--border, #243040)',
+                  fontSize: 12,
+                }}
+              >
+                <Tag
+                  color={it.level === 'ok' ? 'green' : it.level === 'empty' ? 'orange' : 'red'}
+                  style={{ margin: 0, minWidth: 54, textAlign: 'center' }}
+                >
+                  {it.level === 'ok' ? '可用' : it.level === 'empty' ? '未收录' : '失败'}
+                </Tag>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="sv-mono" style={{ wordBreak: 'break-all', lineHeight: 1.4 }}>
+                    {it.template}
+                  </div>
+                  <div className="sv-hint">{it.detail}</div>
+                  {it.results.length ? (
+                    <div className="sv-hint" style={{ fontSize: 11 }}>
+                      {it.results.map((r) => `${r.appId} ${r.status || 'ERR'} ${r.ms}ms`).join(' · ')}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+            <div className="sv-hint" style={{ marginTop: 8 }}>
+              判定标准：返回内容里有非 0 的 <span className="sv-mono">addappid</span> 才算可用；全 0 占位或 404 视为「未收录」（该源没收录这两个测试游戏，不代表源坏了）。
+            </div>
+          </div>
+        ) : null}
+
         <div className="sv-hint" style={{ marginTop: 6 }}>
           已实测可用：<span className="sv-mono">SSMG64/ManifestHub2</span>、<span className="sv-mono">steamtools-games/ManifestHub3</span>、<span className="sv-mono">zhouchentao666/ManifestHubFork</span>（GitHub 清单仓库，一分支一 AppID，走 jsDelivr 节点；未收录返回 404，最干净）；以及 <span className="sv-mono">maniluahub.com</span> / <span className="sv-mono">steamtools.games</span> 的 <span className="sv-mono">/api/files/&lt;appid&gt;/lua</span>。manifestdex.com、steamtoolsapp.com 被 Cloudflare 拦截（403）。
         </div>

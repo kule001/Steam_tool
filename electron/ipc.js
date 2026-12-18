@@ -30,6 +30,8 @@ const storage = require('./core/storage')
 const dlc = require('./core/dlc')
 const shellOpen = require('./core/shellOpen')
 const updater = require('./core/updater')
+const ticketsCore = require('./core/tickets')
+const sourceProbe = require('./core/sourceProbe')
 const paths = require('./core/paths')
 
 /** 重启自身：迁移数据目录后必须重启才能生效 */
@@ -345,10 +347,17 @@ function registerIpc(getWindow) {
     if (win && !win.isDestroyed()) win.webContents.send('log:line', line)
   })
 
-  // 后台补全分类索引（联网时抓一次，之后离线可用；不阻塞界面）
-  try {
-    genres.startBackgroundEnrich()
-  } catch (_) {}
+  // 后台补全分类索引（联网时抓一次，之后离线可用）
+  //
+  // ⚠️ 不要在注册 IPC 时立即跑：它内部会拉 18.5 万条名称索引 + 对 13.3 万条做同步
+  //    map/filter/sort，主进程主线程被占 1~2 分钟，期间**所有 IPC 响应都发不出去**，
+  //    表现就是前端「热门推荐」一直转圈（实测 15:27:11 算出结果，15:29:01 才发出去）。
+  // 延迟到首屏稳定后再启动，且让索引构建自己分片让出主线程。
+  setTimeout(() => {
+    try {
+      genres.startBackgroundEnrich()
+    } catch (_) {}
+  }, 4000)
 
   handle('env:detect', () => buildEnvInfo())
 
@@ -437,6 +446,70 @@ function registerIpc(getWindow) {
   })
 
   handle('library:update', ({ appId, patch }) => library.updateItem(appId, patch || {}))
+
+  // ---------- D 加密 / SteamStub 票据 ----------
+  // 只处理 Steam 那一层的 appTicket/eTicket；Denuvo 自己的服务器校验绕不过，别夸大作用
+  handle('tickets:parse', ({ text }) => ticketsCore.parseTicketsText(text))
+
+  handle('tickets:import', ({ text, list }) => {
+    const steamPath = requireSteamPath()
+    const r = ticketsCore.importTickets({ text, list }, steamPath)
+    library.syncLibrary(steamPath)
+    log(
+      'info',
+      `票据导入：成功 ${r.done.length} 个` +
+        (r.missing.length ? `，跳过 ${r.missing.length} 个` : '')
+    )
+    return r
+  })
+
+  handle('tickets:import-file', ({ filePath }) => {
+    const steamPath = requireSteamPath()
+    const p = String(filePath || '').trim()
+    if (!p || !fs.existsSync(p)) throw new Error('文件不存在：' + p)
+    const stat = fs.statSync(p)
+    if (stat.size > 8 * 1024 * 1024) throw new Error('文件过大（超过 8MB），这不是票据文件')
+    const raw = fs.readFileSync(p)
+    // FluentInstall 的 .cw 是加密容器，纯文本读不出来；这里只接受明文 tickets.txt
+    const text = raw.toString('utf8')
+    if (text.includes('\uFFFD') && !/[\x20-\x7E\r\n]/.test(text.slice(0, 200))) {
+      throw new Error('这个文件不是纯文本（可能是 .cw 加密容器），请先在原软件里解密成 tickets.txt 再导入')
+    }
+    const r = ticketsCore.importTickets({ text }, steamPath)
+    library.syncLibrary(steamPath)
+    log('info', `票据文件导入 ${path.basename(p)}：成功 ${r.done.length} 个`)
+    return Object.assign({ file: path.basename(p) }, r)
+  })
+
+  handle('tickets:export', ({ appIds }) => ticketsCore.exportTickets(appIds))
+
+  /** 选一个 tickets.txt（只选文件，不解析） */
+  handle('tickets:pick', async () => {
+    const r = await dialog.showOpenDialog(getWindow(), {
+      title: '选择票据文件',
+      properties: ['openFile'],
+      filters: [
+        { name: '票据文本', extensions: ['txt'] },
+        { name: '全部文件', extensions: ['*'] },
+      ],
+    })
+    if (r.canceled || !r.filePaths.length) return { canceled: true, filePath: '' }
+    return { canceled: false, filePath: r.filePaths[0] }
+  })
+
+  handle('tickets:save-export', async ({ appIds }) => {
+    const r = ticketsCore.exportTickets(appIds)
+    if (!r.count) throw new Error('库里没有任何票据可导出')
+    const { canceled, filePath } = await dialog.showSaveDialog(getWindow(), {
+      title: '导出票据',
+      defaultPath: path.join(app.getPath('documents'), 'tickets.txt'),
+      filters: [{ name: '文本', extensions: ['txt'] }],
+    })
+    if (canceled || !filePath) return { canceled: true }
+    fs.writeFileSync(filePath, r.text, 'utf8')
+    log('info', `已导出 ${r.count} 条票据 → ${filePath}`)
+    return { canceled: false, filePath, count: r.count }
+  })
 
   // ---------- ZIP 清单库 ----------
   handle('repo:zip-install', async ({ appId }) => {
@@ -788,7 +861,42 @@ function registerIpc(getWindow) {
 
   handle('settings:read', () => settings.read())
   handle('settings:patch', ({ patch }) => settings.patch(patch || {}))
+  /**
+   * 一键恢复在线清单源为内置推荐值。
+   *
+   * 为什么单独做这个接口：前端只需要 `settings.defaults()` 也能拿到默认值，
+   * 但「填入推荐源」只改文本框、不落盘，用户误删后往往忘记点保存，
+   * 下次启动又变回去。这个接口直接 patch 到 settings.json 并返回最新值。
+   */
+  handle('sources:restore', () => {
+    const list = Array.isArray(settings.DEFAULTS.luaTemplates)
+      ? settings.DEFAULTS.luaTemplates.slice()
+      : []
+    const next = settings.patch({ luaTemplates: list })
+    log('info', `已恢复在线清单源（${list.length} 个）`)
+    return { luaTemplates: next.luaTemplates || list, count: list.length }
+  })
+
   handle('settings:defaults', () => settings.DEFAULTS)
+  /**
+   * 测试在线源连通性（配置页按钮用）。
+   * templates 由**前端传当前文本框内容**，这样改了没保存也能先测。
+   * 不测 ZIP 源：archive 包大、代理普遍超时，测了也是误报。
+   */
+  handle('sources:probe', async ({ templates, apps }) => {
+    const list = Array.isArray(templates)
+      ? templates
+      : String(templates || '')
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+    if (!list.length) throw new Error('没有可测试的在线源')
+    if (list.length > 30) throw new Error('源太多了（最多 30 个）')
+    log('info', `测试在线源连通性：${list.length} 个模板 × ${(apps || []).length || 2} 个 AppID`)
+    const r = await sourceProbe.probeTemplates(list, apps)
+    log('info', '源连通性结果：' + r.summary)
+    return r
+  })
 
   handle('shell:open-path', async ({ target }) => {
     const map = {

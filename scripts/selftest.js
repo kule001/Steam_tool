@@ -137,14 +137,18 @@ async function main() {
 
   await check('清单请求码（wudrm 网络）', async () => {
     const manifest = require('../electron/core/manifest')
-    // 首选源失败会自动降级（wudrm 会间歇性 522），所以这里只要**最终拿到请求码**就算过
-    const r = await manifest.fetchManifestCode('5656605350306673283', 'wudrm')
-    if (!r.ok) {
-      const detail = (r.tried || []).join('；') || ('HTTP ' + r.status)
-      throw new Error('所有上游都未取得请求码（' + detail + '）')
+    // wudrm 走 Cloudflare，实测会**间歇性** 522 / 超时（同一 gid 隔几分钟又能通），
+    // 网络类测试必须允许重试，否则自检结果全看运气。最多试 3 次，全失败才算挂。
+    let r = null
+    let lastDetail = ''
+    for (let attempt = 0; attempt < 3; attempt++) {
+      r = await manifest.fetchManifestCode('5656605350306673283', 'wudrm')
+      if (r.ok) break
+      lastDetail = (r.tried || []).join('；') || ('HTTP ' + r.status)
+      if (attempt < 2) await new Promise((res) => setTimeout(res, 800))
     }
-    const via = r.provider === 'wudrm' ? '' : '（降级到 ' + r.providerLabel + '）'
-    return `code=${r.code} ${r.elapsed}ms ${r.providerLabel}${via}`
+    if (!r || !r.ok) throw new Error('重试 3 次仍未取得请求码（' + lastDetail + '）')
+    return `code=${r.code} ${r.elapsed}ms ${r.providerLabel}${r.provider !== 'wudrm' ? '（降级）' : ''}`
   })
 
   await check('应用设置读写', () => {

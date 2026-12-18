@@ -26,6 +26,15 @@ const api = {
     importText: (text, fileName) => call('library:import-text', { text, fileName }),
     pickAndImport: () => call('library:pick-and-import'),
   },
+  // D 加密 / SteamStub 票据（appTicket / eTicket）
+  tickets: {
+    parse: (text) => call('tickets:parse', { text }),
+    import: (text, list) => call('tickets:import', { text, list }),
+    importFile: (filePath) => call('tickets:import-file', { filePath }),
+    pick: () => call('tickets:pick'),
+    export: (appIds) => call('tickets:export', { appIds }),
+    saveExport: (appIds) => call('tickets:save-export', { appIds }),
+  },
   genres: {
     list: () => call('genres:list'),
     browse: (genre, offset, limit) => call('genres:browse', { genre, offset, limit }),
@@ -59,8 +68,7 @@ const api = {
     uninstall: () => call('kernel:uninstall'),
     patternStatus: () => call('kernel:pattern-status'),
     patternRepair: () => call('kernel:pattern-repair'),
-    patternSync: () => call('kernel:pattern-sync'),
-  },
+    patternSync: () => call('kernel:pattern-sync'),  },
   steam: {
     launch: (onlineFix) => call('steam:launch', { onlineFix }),
     restart: (onlineFix) => call('steam:restart', { onlineFix }),
@@ -152,6 +160,11 @@ const api = {
     read: () => call('settings:read'),
     patch: (patch) => call('settings:patch', { patch }),
     defaults: () => call('settings:defaults'),
+  },
+  sources: {
+    // 测当前文本框里的源（不必先保存）
+    probe: (templates, apps) => call('sources:probe', { templates, apps }),
+    restore: () => call('sources:restore'),
   },
   shell: {
     openPath: (target) => call('shell:open-path', { target }),

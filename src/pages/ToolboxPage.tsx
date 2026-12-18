@@ -4,7 +4,9 @@ import {
   CloudDownloadOutlined,
   CopyOutlined,
   DatabaseOutlined,
+  ExportOutlined,
   FolderOpenOutlined,
+  ImportOutlined,
   KeyOutlined,
   LinkOutlined,
   ReloadOutlined,
@@ -14,7 +16,7 @@ import {
 import { useAppStore } from '../store/appStore'
 import { api, isElectron } from '../lib/bridge'
 import { formatBytes, formatDateTime, formatEta, formatSpeed } from '../lib/format'
-import type { ManifestResult, StorageUsage, DataDirInfo, UpdateState } from '../types'
+import type { ManifestResult, StorageUsage, DataDirInfo, UpdateState, TicketImportResult } from '../types'
 
 type KeyDbStatus = {
   loaded: boolean
@@ -47,12 +49,74 @@ export default function ToolboxPage() {
   const [migrating, setMigrating] = useState(false)
   const [upd, setUpd] = useState<UpdateState>({})
 
+  // D 加密票据
+  const [ticketText, setTicketText] = useState('')
+  const [ticketBusy, setTicketBusy] = useState<'' | 'import' | 'file' | 'export'>('')
+  const [ticketResult, setTicketResult] = useState<TicketImportResult | null>(null)
+
   /** 订阅主进程推送的更新状态 */
   useEffect(() => {
     if (!isElectron) return
     const off = api.update.onStatus((st: UpdateState) => setUpd(st))
     return () => off()
   }, [])
+
+  /** 导入票据：粘贴的文本 */
+  const doImportTickets = async () => {
+    if (!ticketText.trim()) return
+    setTicketBusy('import')
+    try {
+      const r = await api.tickets.import(ticketText)
+      setTicketResult(r)
+      await loadItems()
+      if (r.done.length) {
+        message.success(
+          `已导入 ${r.done.length} 个游戏的票据` +
+            (r.missing.length ? `，${r.missing.length} 个跳过（库里没有）` : '')
+        )
+      } else if (r.missing.length) {
+        message.warning(`票据解析成功，但库里没有对应游戏：${r.missing.map((m) => m.appId).join(', ')}`)
+      } else {
+        message.warning(r.warnings.join('；') || '没有解析出有效票据')
+      }
+    } catch (e: any) {
+      message.error('导入失败：' + (e?.message || '未知错误'))
+    } finally {
+      setTicketBusy('')
+    }
+  }
+
+  /** 导入票据：从文件 */
+  const doImportTicketFile = async () => {
+    setTicketBusy('file')
+    try {
+      const picked = await api.tickets.pick()
+      if (picked.canceled || !picked.filePath) return
+      const r = await api.tickets.importFile(picked.filePath)
+      setTicketResult({ done: r.done, missing: r.missing, warnings: r.warnings })
+      await loadItems()
+      if (r.done.length) message.success(`${r.file}：已导入 ${r.done.length} 个游戏的票据`)
+      else message.warning(`${r.file}：${r.missing.length ? '库里没有对应游戏' : r.warnings.join('；')}`)
+    } catch (e: any) {
+      message.error('导入失败：' + (e?.message || '未知错误'))
+    } finally {
+      setTicketBusy('')
+    }
+  }
+
+  /** 把库里已有的票据导出成 tickets.txt（换机前备份用） */
+  const doExportTickets = async () => {
+    setTicketBusy('export')
+    try {
+      const r = await api.tickets.saveExport()
+      if (r.canceled) return
+      message.success(`已导出 ${r.count} 条票据 → ${r.filePath}`)
+    } catch (e: any) {
+      message.warning(e?.message || '导出失败')
+    } finally {
+      setTicketBusy('')
+    }
+  }
 
   /** 手动检查更新 */
   const checkUpdate = async (silent = false) => {
@@ -594,6 +658,88 @@ export default function ToolboxPage() {
         ) : (
           <div className="sv-hint" style={{ marginTop: 10 }}>读取中…</div>
         )}
+      </div>
+
+      <div className="sv-panel" style={{ marginBottom: 16 }}>
+        <div className="sv-panel-title">D 加密票据（appTicket / eTicket）</div>
+
+        <div className="sv-hint" style={{ marginBottom: 10 }}>
+          带 Denuvo 的游戏启动时会向 Steam 取一张短期票据（约 30 分钟），缺票会报 <span className="sv-mono">e0</span>。
+          把别的软件导出的 <span className="sv-mono">tickets.txt</span> 粘进来或选文件，会合并进库里对应游戏的 lua。
+          <br />
+          <span style={{ color: 'var(--warn)' }}>
+            只处理 Steam 那一层的票；Denuvo 自己的服务器校验绕不过，强在线校验的新游戏导入后仍可能报 e0。
+          </span>
+        </div>
+
+        <Input.TextArea
+          value={ticketText}
+          onChange={(e) => setTicketText(e.target.value)}
+          placeholder={'setAppTicket(12345, "14000000aabbcc…")\nsetETicket(12345, "14000000112233…")'}
+          autoSize={{ minRows: 4, maxRows: 10 }}
+          className="sv-mono"
+          style={{ fontSize: 12 }}
+        />
+
+        <Space wrap style={{ marginTop: 10 }}>
+          <Button
+            type="primary"
+            icon={<ImportOutlined />}
+            loading={ticketBusy === 'import'}
+            onClick={() => doImportTickets()}
+            disabled={!ticketText.trim()}
+          >
+            导入票据
+          </Button>
+          <Button
+            icon={<FolderOpenOutlined />}
+            loading={ticketBusy === 'file'}
+            onClick={doImportTicketFile}
+          >
+            选择 tickets.txt
+          </Button>
+          <Button
+            icon={<ExportOutlined />}
+            loading={ticketBusy === 'export'}
+            onClick={doExportTickets}
+          >
+            导出库里的票据
+          </Button>
+          <Button onClick={() => setTicketText('')} disabled={!ticketText}>清空</Button>
+        </Space>
+
+        {ticketResult ? (
+          <div style={{ marginTop: 12 }}>
+            {ticketResult.done.length ? (
+              <div style={{ marginBottom: 6 }}>
+                <Tag color="green">已导入 {ticketResult.done.length} 个</Tag>
+                <span className="sv-hint">
+                  {ticketResult.done
+                    .map((d) => `${d.appId}${d.name ? ' ' + d.name : ''}（app ${d.appTicket} / e ${d.eTicket} 字符）`)
+                    .join('；')}
+                </span>
+              </div>
+            ) : null}
+            {ticketResult.missing.length ? (
+              <div style={{ marginBottom: 6 }}>
+                <Tag color="orange">跳过 {ticketResult.missing.length} 个</Tag>
+                <span className="sv-hint">
+                  {ticketResult.missing.map((m) => `${m.appId}：${m.reason}`).join('；')}
+                </span>
+              </div>
+            ) : null}
+            {ticketResult.warnings.length ? (
+              <div className="sv-hint" style={{ color: 'var(--warn)' }}>
+                {ticketResult.warnings.join('；')}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="sv-hint" style={{ marginTop: 10 }}>
+          票据只对**已经 lua 入库**的游戏生效（内核要先有 <span className="sv-mono">addappid</span> 才会去读票）。
+          导完记得完全退出 Steam（退托盘）再启动，且尽快进游戏——票有时效。
+        </div>
       </div>
 
       <div className="sv-panel">

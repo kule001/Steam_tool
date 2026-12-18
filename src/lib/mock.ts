@@ -266,6 +266,14 @@ export const mockApi: SteamVaultApi = {
     },
     pickAndImport: async () => (await wait(), { results: [] }),
   },
+  tickets: {
+    parse: async (text: string) => (await wait(), { list: [], warnings: text ? [] : ['(mock)'] }),
+    import: async () => (await wait(), { done: [], missing: [], warnings: [] }),
+    importFile: async () => (await wait(), { file: 'mock.txt', done: [], missing: [], warnings: [] }),
+    pick: async () => (await wait(), { canceled: true, filePath: '' }),
+    export: async () => (await wait(), { text: '# mock\n', count: 0 }),
+    saveExport: async () => (await wait(), { canceled: true }),
+  },
   lua: {
     parseText: async (text) => {
       await wait(60)
@@ -499,6 +507,10 @@ export const mockApi: SteamVaultApi = {
     read: async () => (await wait(60), Object.assign({}, settings)),
     patch: async (patch) => (await wait(60), Object.assign(settings, patch)),
     defaults: async () => (await wait(60), Object.assign({}, settings)),
+  },
+  sources: {
+    probe: async () => (await wait(), { items: [], summary: '(mock)', ok: 0, empty: 0, fail: 0, probeApps: [] }),
+    restore: async () => (await wait(), { luaTemplates: [], count: 0 }),
   },
   shell: {
     openPath: async (t) => (await wait(80), { path: t, via: 'openPath', elevated: false }),

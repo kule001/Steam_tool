@@ -122,29 +122,48 @@ async function allSorted() {
         if (!map.has(it.appId) && it.name) map.set(it.appId, it.name)
       }
 
-      const list = [...map.entries()]
-        .map(([appId, name]) => ({
-          appId,
-          name,
-          cover: coverOf.get(appId) || '',
-          coverSmall: coverSmallOf.get(appId) || '',
-        }))
-        // 过滤掉 DLC / 皮肤包 / 礼包 / 工具这类，否则按 AppID 倒序时满屏皮肤
-        .filter((x) => x.name && !isDlcOrDerivative(x.name) && !isJunkName(x.name))
-        .sort((a, b) => {
-          // 有封面 URL 的排前面（steamchina 抓到的，图一定在）
-          const ca = a.cover ? 0 : 1
-          const cb = b.cover ? 0 : 1
-          if (ca !== cb) return ca - cb
-          const na = Number(a.appId)
-          const nb = Number(b.appId)
-          if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return nb - na
-          return a.name.localeCompare(b.name, 'en')
-        })
+      const entries = [...map.entries()]
+      // 18.5 万条 → 每条跑正则 + localeCompare 排序，同步做要 1~2 分钟，
+      // 期间主进程主线程被占死、所有 IPC 响应发不出去（前端一直转圈）。
+      // 这里分批 yield 给事件循环，让热门推荐这类轻量请求能穿插返回。
+      const yieldToLoop = () => new Promise((r) => setImmediate(r))
+      const CHUNK = 20000
 
-      sorted = { key, at: Date.now(), list }
-      log('info', `浏览索引：${list.length} 个游戏（新游 ${latest.length} + 本地索引）`)
-      return list
+      const list = []
+      for (let i = 0; i < entries.length; i += CHUNK) {
+        const part = entries.slice(i, i + CHUNK)
+        for (const [appId, name] of part) {
+          if (!name) continue
+          if (isDlcOrDerivative(name) || isJunkName(name)) continue
+          list.push({
+            appId,
+            name,
+            cover: coverOf.get(appId) || '',
+            coverSmall: coverSmallOf.get(appId) || '',
+          })
+        }
+        if (i + CHUNK < entries.length) await yieldToLoop()
+      }
+
+      // 排序本身也重（13 万条 localeCompare），改成先按数字键排、再让一次，
+      // 有封面的用稳定分区处理，避免 comparator 里反复 localeCompare
+      const withCover = []
+      const noCover = []
+      for (const x of list) (x.cover ? withCover : noCover).push(x)
+      const byId = (a, b) => {
+        const na = Number(a.appId)
+        const nb = Number(b.appId)
+        if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return nb - na
+        return a.name.localeCompare(b.name, 'en')
+      }
+      withCover.sort(byId)
+      await yieldToLoop()
+      noCover.sort(byId)
+      const sortedList = withCover.concat(noCover)
+
+      sorted = { key, at: Date.now(), list: sortedList }
+      log('info', `浏览索引：${sortedList.length} 个游戏（新游 ${latest.length} + 本地索引）`)
+      return sortedList
     } catch (e) {
       log('warn', '浏览索引不可用：' + e.message)
       return []
